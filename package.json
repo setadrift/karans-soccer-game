@@ -12,6 +12,7 @@
   "dependencies": {
     "@dimforge/rapier2d-compat": "latest",
     "pixi.js": "latest",
+    "three": "0.188.0",
     "vite": "latest",
     "yuka": "latest"
   }
