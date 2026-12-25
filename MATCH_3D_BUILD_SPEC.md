@@ -23,6 +23,7 @@ Measured on the MacBook this is played on (M4, 120 Hz screen):
 4. **Rules.** Two halves, throw-ins, corners, goal kicks, offside (can be switched off), fouls, free kicks, penalties and cards. Level at full time means next goal wins.
 5. **3D look.** Stadium, moving crowd, floodlights, shadows, TV camera, goal nets, replays and celebrations. Animated players with the skin tone, hair and beard from their card, and their name and number on the shirt.
 6. **Two players.** A friendly for two on one keyboard, or with controllers. It does not touch coins or wins.
+7. **Real career stats.** Every one of the 70 cards shows the player's real record: clubs and years, league games and goals, caps and international goals, trophies and individual awards. Taken from Wikipedia on 2026-12-25 and credited in the game. Numbers the source does not have are shown as unknown, not as zero.
 
 The 2D engines and their libraries are removed. They stay in git history.
 
@@ -49,6 +50,7 @@ Controllers and touch screens work too. `Esc` pauses.
 | Ball always playable | 500 random run-ups to a loose ball, 500 touches |
 | Matches finish properly | 200 simulated matches with no stuck ball or invalid state |
 | Plays like soccer | Simulated matches average 1 to 6 goals and 65 to 90% pass completion |
+| Stats are real | All 70 players have a record, club rows add up to the totals, Ballon d'Or counts match the award's own winners list |
 | Save is safe | Old saves load. Win still pays 125 coins, loss 10. Pack tests pass |
 | Runs elsewhere | Lowers its own resolution when a machine cannot keep up |
 
