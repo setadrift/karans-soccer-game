@@ -9,7 +9,7 @@ import { sprintSpeed, steer, timeToReach } from "./movement.mjs";
 const REACH = 0.74; // arm's length plus a lean, without leaving the ground
 const ghost = createBall();
 
-const tired = (sim) => (sim.half === 3 ? 1 - clamp01((sim.clock - 20) / 90) * 0.4 : 1);
+const tired = (sim) => 1 - sim.fatigue() * 0.42;
 const diveSpeed = (sim, p) => lerp(4.0, 5.7, p.rate.keep / 10) * sim.teams[p.team].brain.keeper * tired(sim);
 
 /** How high a keeper can reach when `gap` metres to the side. */

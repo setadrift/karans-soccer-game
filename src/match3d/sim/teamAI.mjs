@@ -168,7 +168,7 @@ function planRuns(sim, team, ball) {
       best = p;
     }
   }
-  team.nextRun = sim.now + sim.rng.range(0.6, 1.7);
+  team.nextRun = sim.now + sim.rng.range(0.4, 1.2);
   if (!best) return;
   const inward = clamp(best.z * 0.55 + sim.rng.range(-4, 4), -16, 16);
   best.run = { until: sim.now + sim.rng.range(1.7, 2.6), up: Math.min(PITCH.halfL - 7, team.lineX + 15), z: inward };
@@ -270,7 +270,7 @@ function applyMark(sim, team, p) {
   const gz = -q.z * 0.9;
   const d = Math.hypot(gx, gz) || 1;
   const danger = clamp01(1 - (d - 12) / 34);
-  const loose = 1 - team.brain.mark;
+  const loose = 1 - team.brain.mark * (1 - sim.fatigue() * 0.55);
   const gap = lerp(3.6, 1.05, danger) * (1 + loose * 0.9);
   const b = sim.ball;
   const bd = Math.hypot(b.x - q.x, b.z - q.z) || 1;
@@ -317,7 +317,7 @@ function plan(sim, team) {
       p.tz = z;
       // Get back behind the ball quickly when caught upfield.
       const back = (p.x - x) * dir;
-      p.urge = back > 14 ? 0.95 : back > 6 ? 0.75 : 0.55;
+      p.urge = (back > 14 ? 0.95 : back > 6 ? 0.75 : 0.55) * (0.72 + team.brain.mark * 0.3 - sim.fatigue() * 0.35);
       if (p.line === "fwd") p.urge = Math.min(p.urge, 0.6);
     }
   }

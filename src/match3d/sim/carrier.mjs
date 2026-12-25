@@ -100,7 +100,7 @@ function weighPasses(sim, p, team, brain, noise, hurry) {
       const margin = sim.laneMargin(b.x, b.z, tx, tz, v0, foe) + sim.rng.gauss() * brain.noise * 0.22;
       const ok = d > 40 ? 0 : logistic((margin + 0.04) / 0.085) * calm * lerp(0.92, 1, turn);
       let worth = placeValue(dir, tx, tz) * (0.7 + open * 0.07);
-      worth *= 1 + clamp(((tx - b.x) * dir) / 30, -0.5, 0.6) * (0.25 + hurry * 0.8);
+      worth *= 1 + clamp(((tx - b.x) * dir) / 26, -0.55, 0.7) * (0.45 + hurry * 0.85);
       // Moving it out of a crowd opens the game up, most of all from one side to the other.
       worth += 0.0045 * clamp(packed - crowd(sim, tx, tz, p.team), -1, 3) * (0.5 + hurry * 0.5);
       if (m.role === "G") worth *= 0.4;
@@ -110,7 +110,7 @@ function weighPasses(sim, p, team, brain, noise, hurry) {
       consider(noise(ok * worth - (1 - ok) * lose), "pass", { dx, dz, to: m.id, odds: ok });
       if (d > 20 && ok < 0.6 && room > 6) {
         // It hangs for the best part of two seconds, so the nearest defender covers a lot of ground.
-        const air = logistic((room - 4.8 - (d / 17 - 0.1) * 5.8) / 1.2) * calm * 0.88;
+        const air = logistic((room - 4.8 - (d / 17 - 0.1) * 5.8) / 1.2) * calm * 0.76;
         consider(noise(air * worth * 0.92 - (1 - air) * lose), "lob", { dx, dz, to: m.id, odds: air });
       }
     }
@@ -141,8 +141,8 @@ function weighPasses(sim, p, team, brain, noise, hurry) {
         const lane = sim.laneMargin(b.x, b.z, sx, sz, v0, foe);
         // Chipped over the top it hangs, which gives the defence time to recover.
         const late = lane > 0.02 ? 0 : sd > 13 ? sd / 15 : 9;
-        const ok = logistic((theirs - Math.max(mine, late) - 0.02) / 0.16) * (late ? 0.55 : 0.88) * calm;
-        const score = ok * placeValue(dir, sx, sz) * 1.4 - (1 - ok) * placeValue(-dir, sx, sz) * 0.9;
+        const ok = logistic((theirs - Math.max(mine, late) - 0.02) / 0.16) * (late ? 0.44 : 0.88) * calm;
+        const score = ok * placeValue(dir, sx, sz) * (late ? 1.3 : 2) - (1 - ok) * placeValue(-dir, sx, sz) * 0.9;
         if (score > bestScore) {
           bestScore = score;
           ball = { dx: (sx - b.x) / sd, dz: (sz - b.z) / sd, to: m.id, tx: sx, tz: sz, odds: ok };
@@ -166,6 +166,7 @@ function weighRuns(sim, p, team, noise, hurry) {
   const pace = runSpeed(p) * MOVE.carryRunScale;
   const goalward = Math.atan2(-p.z, dir * PITCH.halfL - p.x);
   const stale = 1 - 0.45 * clamp01((sim.now - p.gotAt - 1.2) / 4) * (p.x * dir > 22 ? 0.4 : 1);
+  const daring = p.x * dir > 8 ? 0.05 + hurry * 0.05 : 0;
   let best = -Infinity;
   for (let i = 0; i < 12; i += 1) {
     const a = goalward + (i * Math.PI) / 6;
@@ -188,7 +189,8 @@ function weighRuns(sim, p, team, noise, hurry) {
       const along = (q.x - p.x) * dx + (q.z - p.z) * dz;
       if (along > 0 && along < clear && Math.abs((q.x - p.x) * dz - (q.z - p.z) * dx) < 1.5 + along * 0.32) clear = along;
     }
-    const keep = logistic((gap + 0.12 + p.rate.dribble * 0.012) / 0.12);
+    // Up the other end it is worth taking a defender on.
+    const keep = logistic((gap + 0.12 + daring + p.rate.dribble * 0.012) / 0.12);
     const same = dx * p.dirX + dz * p.dirZ;
     const turn = dx * Math.sin(p.heading) + dz * Math.cos(p.heading);
     const drive = dx * dir * (0.12 + hurry * 0.15);
@@ -202,7 +204,7 @@ function weighRuns(sim, p, team, noise, hurry) {
       pick.dash = clear > 7.5 && same > 0.5;
     }
   }
-  consider(noise(best), "run", null);
+  if (best > -Infinity) consider(noise(best), "run", null);
 }
 
 function decide(sim, p, team, brain) {
@@ -213,7 +215,8 @@ function decide(sim, p, team, brain) {
   const close = sim.nearestOpponent(p.x, p.z, p.team);
   const settled = sim.now - p.gotAt > brain.hold * (close < 2.4 ? 0.4 : 1) + 0.08;
   // The longer a side has had it, the more it looks forward.
-  const hurry = clamp01((sim.now - team.wonAt - 4) / 11);
+  const late = sim.fatigue();
+  const hurry = Math.max(late, clamp01((sim.now - team.wonAt - 2) / 7));
   pick.score = -Infinity;
   weighRuns(sim, p, team, noise, hurry);
   if (settled) {
@@ -221,8 +224,8 @@ function decide(sim, p, team, brain) {
     if (d < 33) {
       const chance = shotChance(sim, p, p.x, p.z);
       // Worth a hit from range now and then when nobody is closing.
-      const range = d < 28 && close > 1.9 ? 0.034 : 0;
-      if (chance > 0.02) consider(noise(chance * (1.45 + hurry * 0.4) + range), "shot", null);
+      const range = d < 27 + late * 5 && close > 1.7 - late ? 0.036 + hurry * 0.012 + late * 0.05 : 0;
+      if (chance > 0.02) consider(noise(chance * (1.7 + hurry * 0.5) + range), "shot", null);
     }
     weighPasses(sim, p, team, brain, noise, hurry);
     // Nothing on, someone closing in, own goal nearby: get rid of it.

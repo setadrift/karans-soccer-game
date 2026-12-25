@@ -77,9 +77,20 @@ export const ROLES_433 = Object.freeze([
  */
 export const DIFFICULTY = Object.freeze({
   easy: { rating: -0.6, speed: 0.93, think: 0.34, hold: 0.55, noise: 0.5, press: 0.44, high: 0.12, tackle: 0.42, mark: 0.45, aim: 1.4, keeper: 0.78 },
-  medium: { rating: 0.3, speed: 0.955, think: 0.27, hold: 0.44, noise: 0.38, press: 0.6, high: 0.24, tackle: 0.54, mark: 0.58, aim: 1.2, keeper: 0.87 },
-  hard: { rating: 1.3, speed: 0.985, think: 0.19, hold: 0.3, noise: 0.22, press: 0.8, high: 0.45, tackle: 0.72, mark: 0.78, aim: 1, keeper: 0.97 },
+  medium: { rating: 0, speed: 0.945, think: 0.28, hold: 0.46, noise: 0.4, press: 0.54, high: 0.2, tackle: 0.5, mark: 0.54, aim: 1.28, keeper: 0.85 },
+  hard: { rating: 0.9, speed: 0.975, think: 0.2, hold: 0.32, noise: 0.26, press: 0.74, high: 0.4, tackle: 0.66, mark: 0.72, aim: 1.05, keeper: 0.94 },
 });
+
+/** 0 is easy, 1 medium, 2 hard. It climbs a little with every win instead of jumping when the label changes. */
+const RAMP = [0, 0.12, 0.25, 0.5, 0.65, 0.8, 1.1, 1.3, 1.5, 1.7, 2];
+
+/** The rival's brain after this many wins. */
+export function rivalBrain(wins) {
+  const level = RAMP[Math.min(RAMP.length - 1, Math.max(0, Math.floor(wins)))];
+  const [from, to] = level < 1 ? [DIFFICULTY.easy, DIFFICULTY.medium] : [DIFFICULTY.medium, DIFFICULTY.hard];
+  const t = level < 1 ? level : level - 1;
+  return Object.fromEntries(Object.keys(from).map((k) => [k, from[k] + (to[k] - from[k]) * t]));
+}
 
 /** How teammates on a human side behave when the computer is moving them. */
 export const TEAMMATE = Object.freeze({
@@ -87,7 +98,7 @@ export const TEAMMATE = Object.freeze({
 });
 
 export const MATCH = Object.freeze({
-  halfSeconds: 150,
+  halfSeconds: 180,
   deadTime: 1.0,
   goalTime: 4.2,
   humanRestartLimit: 9,

@@ -204,6 +204,11 @@ export class MatchSim {
   }
 
   /** Match minute as shown on the scoreboard. */
+  /** 0..1 as next-goal-wins goes on: tired legs, loose marking and tired keepers settle it. */
+  fatigue() {
+    return this.half === 3 ? clamp01((this.clock - 12) / 70) : 0;
+  }
+
   minute() {
     const run = (this.clock / this.halfSeconds) * 45;
     if (this.half === 3) return { base: 90 + Math.floor(run * 0.5) + 1, extra: 0 };
