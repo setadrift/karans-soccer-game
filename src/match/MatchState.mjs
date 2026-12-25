@@ -60,10 +60,15 @@ function normalizedPlayer(player, index, side, role, homeDirection) {
     facing: homeDirection,
     action: "idle",
     actionTimer: 0,
+    pendingAction: null,
+    shotChargeTimer: 0,
+    shotCharging: false,
     aiState: "hold-shape",
+    aiTarget: null,
     stamina: 1,
     hasPossession: false,
     tackleCooldown: 0,
+    recoveryTimer: 0,
     sprite: null,
     body: null,
   };
@@ -147,16 +152,46 @@ export class MatchState {
     this.selectedPlayer = selectedPlayer;
     this.wins = Number(options.wins || 0);
     this.time = 0;
-    this.pauseTimer = 0;
+    this.pauseTimer = MATCH_CONFIG.match.openingPause;
+    this.openingFlashTimer = MATCH_CONFIG.match.openingPause;
     this.goalFlash = 0;
+    this.cameraPunchTimer = 0;
+    this.cameraPunchDuration = 0;
+    this.cameraPunchZoom = 0;
+    this.postHitCooldown = 0;
+    this.debugPhysics = false;
     this.score = { home: 0, away: 0 };
     this.stats = {
-      home: { shots: 0, passes: 0, tackles: 0 },
-      away: { shots: 0, passes: 0, tackles: 0 },
+      home: {
+        shots: 0,
+        passAttempts: 0,
+        passes: 0,
+        passesCompleted: 0,
+        tackleAttempts: 0,
+        tackles: 0,
+        tacklesWon: 0,
+        saves: 0,
+        possessionTime: 0,
+      },
+      away: {
+        shots: 0,
+        passAttempts: 0,
+        passes: 0,
+        passesCompleted: 0,
+        tackleAttempts: 0,
+        tackles: 0,
+        tacklesWon: 0,
+        saves: 0,
+        possessionTime: 0,
+      },
     };
     this.teamStates = {
       home: "balanced",
       away: "balanced",
+    };
+    this.tacticalZones = {
+      home: null,
+      away: null,
     };
     this.eventLog = [];
     this.finished = false;
@@ -166,6 +201,7 @@ export class MatchState {
       looseTimer: 0,
       lastOwnerId: null,
       intendedReceiverId: null,
+      passTarget: null,
     };
     this.ball = {
       x: 0,
@@ -173,6 +209,12 @@ export class MatchState {
       vx: 0,
       vy: 0,
       spin: 0,
+      controlState: "loose",
+      controlTimer: 0,
+      touchQuality: 1,
+      shotQuality: 1,
+      shotTarget: null,
+      keeperHoldTimer: 0,
       body: null,
     };
 
@@ -187,6 +229,15 @@ export class MatchState {
     this.players = [...this.homeTeam, ...this.awayTeam];
     this.controlledPlayer = this.homeTeam.find((unit) => unit.playerId === selectedPlayer?.id) || this.homeTeam[0];
     this.controlledPlayer.isControlled = true;
+    const lineupPreview = [
+      this.controlledPlayer,
+      ...this.homeTeam.filter((unit) => unit !== this.controlledPlayer),
+    ];
+    this.lineupSummary = lineupPreview
+      .filter((unit) => ["G", "CB", "CM", "CAM", "LW", "RW", "ST"].includes(unit.role))
+      .slice(0, 6)
+      .map((unit) => `${unit.role} ${unit.name}`)
+      .join("  |  ");
   }
 
   addEvent(label, tone = "neutral") {
@@ -202,18 +253,33 @@ export class MatchState {
       unit.vy = 0;
       unit.hasPossession = false;
       unit.action = "idle";
+      unit.pendingAction = null;
+      unit.shotChargeTimer = 0;
+      unit.shotCharging = false;
+      unit.aiTarget = null;
       unit.decisionTimer = 0;
     }
     this.ball.x = 0;
     this.ball.y = 0;
     this.ball.vx = 0;
     this.ball.vy = 0;
+    this.ball.controlState = "loose";
+    this.ball.controlTimer = 0;
+    this.ball.touchQuality = 1;
+    this.ball.shotQuality = 1;
+    this.ball.shotTarget = null;
+    this.ball.keeperHoldTimer = 0;
     this.possession.ownerId = null;
     this.possession.side = null;
     this.possession.looseTimer = 0;
     this.possession.intendedReceiverId = null;
+    this.possession.passTarget = null;
     this.pauseTimer = MATCH_CONFIG.match.kickoffPause;
+    this.openingFlashTimer = 0;
     this.goalFlash = 0.65;
+    this.cameraPunchTimer = scoringSide ? MATCH_CONFIG.camera.goalPunchDuration : 0;
+    this.cameraPunchDuration = scoringSide ? MATCH_CONFIG.camera.goalPunchDuration : 0;
+    this.cameraPunchZoom = scoringSide ? MATCH_CONFIG.camera.goalPunchZoom : 0;
     if (scoringSide) this.addEvent(`${scoringSide === "home" ? "Home" : "Away"} goal`, "goal");
   }
 }

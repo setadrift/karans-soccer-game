@@ -1,13 +1,40 @@
-import { Container, Graphics } from "pixi.js";
+import { Container, Graphics, Sprite } from "pixi.js";
 import { MATCH_CONFIG } from "../MatchConfig.mjs";
+
+export function radarUiAssetPlan() {
+  return {
+    src: "assets/ui/radar-icons.png",
+    x: 112,
+    y: 7,
+    width: 28,
+    height: 14,
+    alpha: 0.72,
+  };
+}
 
 export class RadarRenderer extends Container {
   constructor(state) {
     super();
     this.state = state;
     this.g = new Graphics();
+    this.iconStrip = this.createIconStrip();
     this.addChild(this.g);
+    if (this.iconStrip) this.addChild(this.iconStrip);
     this.position.set(MATCH_CONFIG.width - 178, MATCH_CONFIG.height - 102);
+  }
+
+  createIconStrip() {
+    try {
+      const plan = radarUiAssetPlan();
+      const sprite = Sprite.from(plan.src);
+      sprite.position.set(plan.x, plan.y);
+      sprite.width = plan.width;
+      sprite.height = plan.height;
+      sprite.alpha = plan.alpha;
+      return sprite;
+    } catch (error) {
+      return null;
+    }
   }
 
   update() {
@@ -28,5 +55,6 @@ export class RadarRenderer extends Container {
     const bx = ((this.state.ball.x + pitch.width / 2) / pitch.width) * w;
     const by = ((this.state.ball.y + pitch.height / 2) / pitch.height) * h;
     this.g.circle(bx, by, 2.5).fill("#facc15");
+    if (this.iconStrip) this.iconStrip.visible = true;
   }
 }

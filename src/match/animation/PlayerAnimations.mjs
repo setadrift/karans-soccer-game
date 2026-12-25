@@ -6,5 +6,6 @@ export const PLAYER_ANIMATIONS = Object.freeze({
   pass: { frames: 4, frameMs: 70 },
   shoot: { frames: 5, frameMs: 68 },
   tackle: { frames: 5, frameMs: 70 },
+  stumble: { frames: 4, frameMs: 90 },
   save: { frames: 5, frameMs: 80 },
 });

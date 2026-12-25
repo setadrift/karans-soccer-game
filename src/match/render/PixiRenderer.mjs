@@ -6,6 +6,8 @@ import { PlayerSprite } from "./PlayerSprite.mjs";
 import { BallSprite } from "./BallSprite.mjs";
 import { HudOverlay } from "./HudOverlay.mjs";
 import { RadarRenderer } from "./RadarRenderer.mjs";
+import { ActionFeedback } from "./ActionFeedback.mjs";
+import { PhysicsDebugOverlay } from "./PhysicsDebugOverlay.mjs";
 import { createPlayerSpriteSheet } from "../assets/LocalSpriteSheetFactory.mjs";
 
 export class PixiRenderer {
@@ -19,6 +21,8 @@ export class PixiRenderer {
     this.playerSpriteSheets = new Map();
     this.hud = null;
     this.radar = null;
+    this.actionFeedback = null;
+    this.physicsDebug = null;
   }
 
   async init() {
@@ -47,6 +51,9 @@ export class PixiRenderer {
     this.layers.playerLayer.sortableChildren = true;
     this.ballSprite = new BallSprite(this.state.ball);
     this.layers.ballLayer.addChild(this.ballSprite);
+    this.actionFeedback = new ActionFeedback(this.state);
+    this.physicsDebug = new PhysicsDebugOverlay(this.state);
+    this.layers.worldUiLayer.addChild(this.actionFeedback, this.physicsDebug);
     this.hud = new HudOverlay(this.state);
     this.radar = new RadarRenderer(this.state);
     this.layers.screenUiLayer.addChild(this.hud, this.radar);
@@ -69,6 +76,8 @@ export class PixiRenderer {
     for (const sprite of this.playerSprites.values()) sprite.update();
     this.layers.playerLayer.sortChildren();
     this.ballSprite.update();
+    this.actionFeedback.update();
+    this.physicsDebug.update();
     this.hud.update();
     this.radar.update();
   }

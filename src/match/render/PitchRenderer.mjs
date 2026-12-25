@@ -1,11 +1,76 @@
-import { Graphics } from "pixi.js";
+import { Container, Graphics, Sprite } from "pixi.js";
 import { MATCH_CONFIG } from "../MatchConfig.mjs";
+
+export function pitchAssetPlan() {
+  const { pitch } = MATCH_CONFIG;
+  return {
+    grass: {
+      src: "assets/pitch/grass-texture.png",
+      x: -pitch.width / 2,
+      y: -pitch.height / 2,
+      width: pitch.width,
+      height: pitch.height,
+    },
+    lineOverlay: {
+      src: "assets/pitch/line-overlay.png",
+      x: -pitch.width / 2,
+      y: -pitch.height / 2,
+      width: pitch.width,
+      height: pitch.height,
+    },
+    goals: [
+      {
+        src: "assets/pitch/goal.png",
+        x: -pitch.width / 2 - pitch.goalDepth,
+        y: -pitch.goalWidth / 2,
+        width: pitch.goalDepth,
+        height: pitch.goalWidth,
+        flipX: false,
+      },
+      {
+        src: "assets/pitch/goal.png",
+        x: pitch.width / 2 + pitch.goalDepth,
+        y: -pitch.goalWidth / 2,
+        width: pitch.goalDepth,
+        height: pitch.goalWidth,
+        flipX: true,
+      },
+    ],
+  };
+}
+
+function createSprite(src, frame) {
+  try {
+    const sprite = Sprite.from(src);
+    sprite.position.set(frame.x, frame.y);
+    sprite.width = frame.width;
+    sprite.height = frame.height;
+    if (frame.flipX) {
+      sprite.scale.x *= -1;
+    }
+    return sprite;
+  } catch (error) {
+    return null;
+  }
+}
 
 export function createPitchGraphic() {
   const { pitch } = MATCH_CONFIG;
+  const root = new Container();
   const g = new Graphics();
   const x = -pitch.width / 2;
   const y = -pitch.height / 2;
+  const plan = pitchAssetPlan();
+  const grass = createSprite(plan.grass.src, plan.grass);
+  if (grass) {
+    grass.alpha = 0.7;
+    root.addChild(grass);
+  }
+  const lineOverlay = createSprite(plan.lineOverlay.src, plan.lineOverlay);
+  if (lineOverlay) {
+    lineOverlay.alpha = 0.1;
+    root.addChild(lineOverlay);
+  }
 
   g.rect(x, y, pitch.width, pitch.height).fill("#1c8a52");
   for (let i = 0; i < 8; i += 1) {
@@ -39,5 +104,14 @@ export function createPitchGraphic() {
     }
   }
 
-  return g;
+  root.addChild(g);
+  for (const goalFrame of plan.goals) {
+    const goal = createSprite(goalFrame.src, goalFrame);
+    if (goal) {
+      goal.alpha = 0.82;
+      root.addChild(goal);
+    }
+  }
+
+  return root;
 }

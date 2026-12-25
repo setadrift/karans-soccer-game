@@ -15,8 +15,14 @@ export class MatchRules {
     if (this.state.pauseTimer > 0) {
       this.state.pauseTimer = Math.max(0, this.state.pauseTimer - dt);
     }
+    if (this.state.openingFlashTimer > 0) {
+      this.state.openingFlashTimer = Math.max(0, this.state.openingFlashTimer - dt);
+    }
     if (this.state.goalFlash > 0) {
       this.state.goalFlash = Math.max(0, this.state.goalFlash - dt);
+    }
+    if (this.state.cameraPunchTimer > 0) {
+      this.state.cameraPunchTimer = Math.max(0, this.state.cameraPunchTimer - dt);
     }
     const halfW = MATCH_CONFIG.pitch.width / 2;
     const goalHalf = MATCH_CONFIG.pitch.goalWidth / 2;
@@ -41,6 +47,10 @@ export class MatchRules {
       won,
       playerScore: this.state.score.home,
       aiScore: this.state.score.away,
+      stats: {
+        home: { ...this.state.stats.home },
+        away: { ...this.state.stats.away },
+      },
     });
   }
 }

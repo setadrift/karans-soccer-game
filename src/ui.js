@@ -629,7 +629,7 @@
           </div>
           <div>
             <span class="mini-label">Controls</span>
-            <strong>WASD / Arrows + Shift sprint + J pass + Space/K shoot + L tackle</strong>
+            <strong>WASD / Arrows + Shift sprint + J pass + hold Space/K shoot + L tackle</strong>
           </div>
           <div>
             <span class="mini-label">AI</span>
@@ -643,6 +643,18 @@
         <div class="field-wrap">
           <canvas id="match-canvas" width="900" height="520" aria-label="Top-down soccer match"></canvas>
           <div id="match-result" class="match-result" aria-live="polite"></div>
+          <div class="touch-controls" aria-label="Touch controls">
+            <div class="touch-stick" data-touch-stick aria-label="Move">
+              <span class="touch-stick-ring" aria-hidden="true"></span>
+              <span class="touch-stick-knob" aria-hidden="true"></span>
+            </div>
+            <div class="touch-actions" aria-label="Actions">
+              <button type="button" data-touch-action="pass" aria-label="Pass">Pass</button>
+              <button type="button" data-touch-action="shoot" aria-label="Shoot">Shoot</button>
+              <button type="button" data-touch-action="tackle" aria-label="Tackle">Tackle</button>
+              <button type="button" data-touch-sprint aria-label="Sprint">Sprint</button>
+            </div>
+          </div>
         </div>
       </section>
     `;
@@ -654,6 +666,34 @@
       wins: app.state.wins,
       unlockedPlayers: window.GAME_DATA.allPlayers.filter((player) => app.isUnlocked(player.id)),
       onEnd(result) {
+        const stats = result.stats || {
+          home: {
+            shots: 0,
+            passAttempts: 0,
+            passes: 0,
+            passesCompleted: 0,
+            tackleAttempts: 0,
+            tackles: 0,
+            tacklesWon: 0,
+            saves: 0,
+            possessionTime: 0,
+          },
+          away: {
+            shots: 0,
+            passAttempts: 0,
+            passes: 0,
+            passesCompleted: 0,
+            tackleAttempts: 0,
+            tackles: 0,
+            tacklesWon: 0,
+            saves: 0,
+            possessionTime: 0,
+          },
+        };
+        const homeTacklesWon = stats.home.tacklesWon ?? stats.home.tackles ?? 0;
+        const awayTacklesWon = stats.away.tacklesWon ?? stats.away.tackles ?? 0;
+        const totalPossession = stats.home.possessionTime + stats.away.possessionTime || 1;
+        const homePossession = Math.round((stats.home.possessionTime / totalPossession) * 100);
         app.pendingMatchResult = result;
         resultOverlay.classList.add("is-visible");
         resultOverlay.innerHTML = `
@@ -661,6 +701,15 @@
             ${result.won ? `<div class="confetti match-confetti" aria-hidden="true">${confettiMarkup()}</div>` : ""}
             <p class="game-label">${result.won ? "Match won" : "Match lost"}</p>
             <h2>${result.playerScore} - ${result.aiScore}</h2>
+            <div class="match-stat-grid" aria-label="Match stats">
+              <span>Shots <strong>${stats.home.shots}-${stats.away.shots}</strong></span>
+              <span>Passes <strong>${stats.home.passesCompleted ?? stats.home.passes}-${stats.away.passesCompleted ?? stats.away.passes}</strong></span>
+              <span>Attempts <strong>${stats.home.passAttempts ?? 0}-${stats.away.passAttempts ?? 0}</strong></span>
+              <span>Tackles won <strong>${homeTacklesWon}-${awayTacklesWon}</strong></span>
+              <span>Tackle att <strong>${stats.home.tackleAttempts ?? 0}-${stats.away.tackleAttempts ?? 0}</strong></span>
+              <span>Saves <strong>${stats.home.saves}-${stats.away.saves}</strong></span>
+              <span>Possession <strong>${homePossession}-${100 - homePossession}</strong></span>
+            </div>
             <p>${result.won ? "You earned 125 coins." : "You earned 10 coins."}</p>
             <button class="primary-btn" type="button" data-action="finish-match">
               Back to lineup
@@ -675,13 +724,19 @@
         .then(({ MatchGame }) => {
           if (!app.root.contains(canvas)) return;
           app.currentGame = new MatchGame(canvas, selectedPlayer, gameOptions);
+          window.__game = app.currentGame;
+          bindTouchControls(app);
         })
         .catch((error) => {
           console.error("Realism engine failed to load; falling back to canvas engine.", error);
           app.currentGame = new window.SoccerGame(canvas, selectedPlayer, gameOptions);
+          window.__game = app.currentGame;
+          bindTouchControls(app);
         });
     } else {
       app.currentGame = new window.SoccerGame(canvas, selectedPlayer, gameOptions);
+      window.__game = app.currentGame;
+      bindTouchControls(app);
     }
 
     app.currentMatchKeyHandler = function (event) {
@@ -693,10 +748,116 @@
     window.addEventListener("keydown", app.currentMatchKeyHandler);
   }
 
+  function bindTouchControls(app) {
+    const controls = app.root.querySelector(".touch-controls");
+    const input = app.currentGame && app.currentGame.input;
+    if (!controls || !input || app.currentTouchCleanup) return;
+
+    const stick = controls.querySelector("[data-touch-stick]");
+    const stickKnob = controls.querySelector(".touch-stick-knob");
+    const activeAxes = new Set();
+    let stickPointerId = null;
+    const axisVector = () => {
+      const x = (activeAxes.has("right") ? 1 : 0) - (activeAxes.has("left") ? 1 : 0);
+      const y = (activeAxes.has("down") ? 1 : 0) - (activeAxes.has("up") ? 1 : 0);
+      input.setVirtualAxis(x, y);
+    };
+    const setStickAxis = (event) => {
+      const rect = stick.getBoundingClientRect();
+      const radius = Math.max(1, Math.min(rect.width, rect.height) / 2);
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const rawX = event.clientX - centerX;
+      const rawY = event.clientY - centerY;
+      const distance = Math.hypot(rawX, rawY);
+      const scale = Math.min(1, distance / radius);
+      const x = distance > 0 ? (rawX / distance) * scale : 0;
+      const y = distance > 0 ? (rawY / distance) * scale : 0;
+      input.setVirtualAxis(x, y);
+      if (stickKnob) {
+        stickKnob.style.transform = `translate(${x * 28}px, ${y * 28}px)`;
+      }
+    };
+    const resetStick = () => {
+      stickPointerId = null;
+      input.setVirtualAxis(0, 0);
+      stick?.classList.remove("is-active");
+      if (stickKnob) stickKnob.style.transform = "translate(0, 0)";
+    };
+    const releasePointer = (pointerId) => {
+      if (stickPointerId === pointerId) resetStick();
+      controls.querySelectorAll(`[data-pointer-id="${pointerId}"]`).forEach((button) => {
+        if (button.dataset.touchAxis) activeAxes.delete(button.dataset.touchAxis);
+        if (button.hasAttribute("data-touch-sprint")) input.setVirtualSprint(false);
+        delete button.dataset.pointerId;
+        button.classList.remove("is-active");
+      });
+      axisVector();
+    };
+    const onPointerDown = (event) => {
+      if (event.target.closest("[data-touch-stick]")) {
+        event.preventDefault();
+        stickPointerId = event.pointerId;
+        stick.classList.add("is-active");
+        try {
+          stick.setPointerCapture?.(event.pointerId);
+        } catch (error) {
+          // Synthetic pointer events used in tests may not have an active pointer capture target.
+        }
+        setStickAxis(event);
+        return;
+      }
+
+      const button = event.target.closest("button");
+      if (!button) return;
+      event.preventDefault();
+      button.dataset.pointerId = String(event.pointerId);
+      button.classList.add("is-active");
+      try {
+        button.setPointerCapture?.(event.pointerId);
+      } catch (error) {
+        // Synthetic pointer events used in tests may not have an active pointer capture target.
+      }
+      if (button.dataset.touchAxis) {
+        activeAxes.add(button.dataset.touchAxis);
+        axisVector();
+      }
+      if (button.dataset.touchAction) input.pressVirtualAction(button.dataset.touchAction);
+      if (button.hasAttribute("data-touch-sprint")) input.setVirtualSprint(true);
+    };
+    const onPointerMove = (event) => {
+      if (event.pointerId !== stickPointerId) return;
+      event.preventDefault();
+      setStickAxis(event);
+    };
+    const onPointerEnd = (event) => releasePointer(event.pointerId);
+
+    controls.addEventListener("pointerdown", onPointerDown);
+    controls.addEventListener("pointermove", onPointerMove);
+    controls.addEventListener("pointerup", onPointerEnd);
+    controls.addEventListener("pointercancel", onPointerEnd);
+    controls.addEventListener("lostpointercapture", onPointerEnd);
+    app.currentTouchCleanup = () => {
+      controls.removeEventListener("pointerdown", onPointerDown);
+      controls.removeEventListener("pointermove", onPointerMove);
+      controls.removeEventListener("pointerup", onPointerEnd);
+      controls.removeEventListener("pointercancel", onPointerEnd);
+      controls.removeEventListener("lostpointercapture", onPointerEnd);
+      input.setVirtualAxis(0, 0);
+      input.setVirtualSprint(false);
+    };
+  }
+
   function cleanup(app) {
     if (app.currentGame) {
       app.currentGame.destroy();
       app.currentGame = null;
+    }
+    window.__game = null;
+
+    if (app.currentTouchCleanup) {
+      app.currentTouchCleanup();
+      app.currentTouchCleanup = null;
     }
 
     if (app.currentMatchKeyHandler) {
