@@ -158,10 +158,10 @@
     },
 
     getMilestoneMessage(wins = this.state.wins) {
-      if (wins === 1) return "First win! You earned 125 coins: enough for your first pack.";
+      // The squad screen adds what the coins can buy, and the pack screen says when the collection is complete.
+      if (wins === 1) return "First win!";
       if (wins === 3) return "Three wins! Harbour City are your next rival, and they are better.";
       if (wins === 6) return "Six wins! Royal Athletic are your next rival. They are the best side around.";
-      if (this.isCollectionComplete()) return "Collection complete: every legend is yours.";
       return null;
     },
 

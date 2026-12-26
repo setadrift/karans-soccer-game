@@ -995,7 +995,36 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
     };
   }
 
+  const FOCUS_KEYS = { action: "data-action", playerId: "data-player-id", draftName: "data-draft-name", packType: "data-pack-type" };
+
+  /**
+   * Where the keyboard is, for somebody working the menus without a mouse: a redraw would otherwise
+   * send them back to the top of the page after every press. Null for mouse and touch use.
+   */
+  function keyboardFocus(app) {
+    const el = document.activeElement;
+    if (!el || !el.dataset || !el.dataset.action || !app.root.contains(el)) return null;
+    try {
+      if (!el.matches(":focus-visible")) return null;
+    } catch {
+      return null;
+    }
+    const selector = Object.entries(FOCUS_KEYS)
+      .filter(([key]) => el.dataset[key] !== undefined)
+      .map(([key, attribute]) => `[${attribute}="${el.dataset[key].replace(/["\\]/g, "\\$&")}"]`)
+      .join("");
+    return { selector, index: [...app.root.querySelectorAll(selector)].indexOf(el) };
+  }
+
+  function restoreFocus(app, focus) {
+    if (!focus) return;
+    const matches = app.root.querySelectorAll(focus.selector);
+    const again = matches[focus.index] || matches[0];
+    if (again && !again.disabled) again.focus({ preventScroll: true });
+  }
+
   function render(app) {
+    const focus = keyboardFocus(app);
     cleanup(app);
     closeCareer();
     app.pendingMatchResult = null;
@@ -1018,6 +1047,7 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
     bindActions(app);
     // Choosing a captain redraws the page: stay where you were. A new screen starts at the top.
     window.scrollTo(0, scroll);
+    restoreFocus(app, focus);
     app.lastScreen = screen;
   }
 

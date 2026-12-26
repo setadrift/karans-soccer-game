@@ -34,6 +34,7 @@ const hintsFor = (mode, k, brief = false) =>
       ? [[k.pass, "Switch"], [k.shoot, "Tackle"], [k.lob, "Slide"], [k.through, "Keeper"]]
       : [[k.pass, "Switch player"], [k.shoot, "Tackle"], [k.lob, "Slide"], [k.through, "Keeper out"], [k.sprint, "Sprint"]],
     keeper: [[k.pass, "Throw"], [k.shoot, brief ? "Kick" : "Kick long"]],
+    dive: [[k.move, brief ? "Up or down: dive" : "Hold up or down to dive"]],
     restart: brief ? [[k.pass, "Pass"], [k.shoot, "Shoot"], [k.lob, "Cross"]] : [[k.pass, "Pass"], [k.shoot, "Shoot / long"], [k.lob, "Cross"]],
   })[mode];
 
@@ -205,7 +206,17 @@ export class Hud {
           this.say("Kick-off", capital(`${label}${how}${sideways ? ". Turn the screen sideways to see more" : ""}`), sideways ? 4.5 : 3);
         }
       } else if (RESTART_NAMES[kind]) {
-        this.say(RESTART_NAMES[kind], k ? capital(`${label}aim, then ${k.pass}, ${k.shoot} or ${k.lob}`) : "", 2);
+        let detail = k ? capital(`${label}aim, then ${k.pass}, ${k.shoot} or ${k.lob}`) : "";
+        if (kind === "penalty") {
+          // Whoever is facing it can send their keeper one way.
+          const keeper = sim.humans.findIndex((h) => h.team !== e.extra.team);
+          if (keeper >= 0) {
+            const tip = `${this.duo ? `Player ${keeper + 1}: ` : ""}hold up or down to dive`;
+            // Two people: one line each, the taker's first.
+            detail = detail ? `${detail}\n${capital(tip)}` : capital(tip);
+          }
+        }
+        this.say(RESTART_NAMES[kind], detail, kind === "penalty" ? 3 : 2);
       }
     }
   }
@@ -267,6 +278,7 @@ export class Hud {
       let mode = "defend";
       if (p) {
         if (sim.phase === "setpiece" && set && set.human === i) mode = "restart";
+        else if (sim.phase === "setpiece" && set && set.kind === "penalty" && set.team !== h.team) mode = "dive";
         else if (sim.held === p.id) mode = "keeper";
         else if (sim.owner === p.id || (sim.owner < 0 && sim.control === p.team && sim.pass && sim.pass.to === p.id)) mode = "attack";
       }
@@ -277,7 +289,8 @@ export class Hud {
         const html = hintsFor(mode, this.keysFor(i), this.duo).map(([key, label]) => `<span><kbd>${escapeHtml(key)}</kbd>${label}</span>`).join("");
         (this.duo ? panel.hints : this.hints).innerHTML = html;
         // The touch buttons belong to the first person, and say what they do right now.
-        if (i === 0) for (const button of this.touchButtons) button.textContent = TOUCH_LABELS[mode][button.dataset.touchButton] || button.textContent;
+        const labels = TOUCH_LABELS[mode] || TOUCH_LABELS.defend;
+        if (i === 0) for (const button of this.touchButtons) button.textContent = labels[button.dataset.touchButton] || button.textContent;
       }
     }
 

@@ -1853,6 +1853,7 @@ dialog.sheet h3 {
   color: rgba(255, 255, 255, 0.86);
   font-size: clamp(13px, 1.6vw, 18px);
   font-weight: 600;
+  white-space: pre-line;
 }
 
 .m3d-banner.good strong {
