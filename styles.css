@@ -500,6 +500,10 @@ button:active:not(:disabled) {
   background: rgba(255, 255, 255, 0.04);
 }
 
+.pack-shop-item.is-sold-out {
+  opacity: 0.6;
+}
+
 .pack-shop-item strong {
   display: block;
   font-size: 14px;
@@ -1289,6 +1293,91 @@ dialog.sheet h3 {
   }
 }
 
+/* A phone: the career sheet tightens up so its table fits without sliding sideways. */
+@media (max-width: 520px) {
+  .sheet-body {
+    padding: 14px 14px 16px;
+  }
+
+  .sheet-head {
+    clear: both;
+    align-items: flex-start;
+    gap: 12px;
+    padding-top: 6px;
+  }
+
+  .sheet-photo {
+    width: 72px;
+  }
+
+  .sheet-table {
+    font-size: 13px;
+  }
+
+  .sheet-table th,
+  .sheet-table td {
+    padding: 6px 4px;
+  }
+
+  /* Years and numbers take only the room they need; the club name gets the rest. */
+  .sheet-table td:first-child,
+  .sheet-table th:nth-child(n + 3),
+  .sheet-table td:nth-child(n + 3) {
+    width: 1%;
+  }
+
+  .sheet-table td:first-child,
+  .sheet-table td:nth-child(n + 3) {
+    white-space: nowrap;
+  }
+
+  /* "League games" goes on two lines rather than pushing the table wide. */
+  .sheet-table thead th {
+    vertical-align: bottom;
+  }
+}
+
+/* The narrowest phones: the four tabs still fit on one line, and cards stay two to a row. */
+@media (max-width: 380px) {
+  .tabs {
+    gap: 0;
+  }
+
+  .tab {
+    padding: 8px 7px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .tab-count {
+    margin-left: 3px;
+    padding: 1px 5px;
+  }
+
+  .card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 8px;
+  }
+
+  .sheet-body {
+    padding: 12px 10px 14px;
+  }
+
+  .sheet-table {
+    font-size: 12px;
+  }
+
+  .sheet-table th,
+  .sheet-table td {
+    padding: 6px 3px;
+  }
+
+  .sheet-table thead th {
+    font-size: 10px;
+    letter-spacing: 0.02em;
+  }
+}
+
 /* ------------------------------------------------------------------ confetti and small animations */
 
 .confetti {
@@ -1383,8 +1472,9 @@ dialog.sheet h3 {
 
 .result-panel {
   position: relative;
-  overflow: hidden;
+  overflow: hidden auto;
   width: min(440px, calc(100% - 32px));
+  max-height: calc(100% - 16px);
   padding: 24px;
   border: 1px solid var(--line-strong);
   border-radius: 16px;
@@ -1594,6 +1684,17 @@ dialog.sheet h3 {
   display: none;
 }
 
+/* Full time: the result has the floor, so the controls and their hints step back. */
+.m3d-stage.is-over .m3d-hints,
+.m3d-stage.is-over .m3d-player,
+.m3d-stage.is-over .m3d-radar,
+.m3d-stage.is-over .m3d-banner,
+.m3d-stage.is-over .touch-controls {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s;
+}
+
 .m3d-hud {
   position: absolute;
   inset: 0;
@@ -1650,6 +1751,38 @@ dialog.sheet h3 {
   border-left: 1px solid rgba(255, 255, 255, 0.25);
   color: #ffe14a;
   white-space: nowrap;
+}
+
+/* Pause for people with no keyboard to hand: a mouse, a touch screen. */
+.m3d-pause-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 28px;
+  height: 24px;
+  margin-left: 2px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.m3d-pause-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.m3d-pause-btn i {
+  width: 3px;
+  height: 10px;
+  border-radius: 1px;
+  background: #ffffff;
+}
+
+.m3d-stage.is-over .m3d-pause-btn {
+  display: none;
 }
 
 .m3d-banner {
@@ -1886,6 +2019,8 @@ dialog.sheet h3 {
   display: grid;
   gap: 12px;
   min-width: min(360px, 88vw);
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
   padding: 22px 26px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 10px;
@@ -2050,6 +2185,97 @@ dialog.sheet h3 {
 
   .m3d-power {
     bottom: 160px;
+  }
+
+  .m3d-pause-btn {
+    width: 42px;
+    height: 34px;
+    gap: 5px;
+  }
+
+  .m3d-pause-btn i {
+    width: 4px;
+    height: 14px;
+  }
+}
+
+/* A short screen (a phone on its side): the result and pause panels tighten up so everything fits. */
+@media (max-height: 560px) {
+  .result-panel {
+    width: min(600px, calc(100% - 24px));
+    padding: 12px 18px;
+  }
+
+  .result-panel h2 {
+    margin: 0;
+    font-size: 38px;
+  }
+
+  .result-panel p {
+    margin: 4px 0 8px;
+  }
+
+  .result-goals {
+    margin-bottom: 8px;
+    font-size: 13px;
+  }
+
+  .match-stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin: 8px 0;
+  }
+
+  .match-stat-grid span {
+    padding: 5px 8px;
+  }
+
+  .result-panel .primary-btn.is-big {
+    min-height: 0;
+    padding: 9px 26px;
+  }
+
+  .m3d-pause-panel {
+    gap: 8px;
+    padding: 12px 20px;
+  }
+
+  .m3d-pause-panel h2 {
+    font-size: 20px;
+  }
+
+  .m3d-keys {
+    gap: 3px;
+    font-size: 12px;
+  }
+}
+
+.m3d-pad-note {
+  margin: 0;
+  max-width: 340px;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.m3d-hud.duo .m3d-pad-note {
+  max-width: none;
+}
+
+/* No keyboard to hand: the list of keys is no use. */
+@media (pointer: coarse) {
+  .m3d-keys,
+  .m3d-keys-duo,
+  .m3d-pad-note {
+    display: none;
+  }
+}
+
+/* A phone held upright: the scoreboard takes the whole top, so the radar sits under it. */
+@media (pointer: coarse) and (max-width: 520px) {
+  .m3d-radar,
+  .m3d-hud.duo .m3d-radar {
+    top: 68px;
   }
 }
 

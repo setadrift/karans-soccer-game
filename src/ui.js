@@ -381,7 +381,7 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
         </nav>
         <div class="wallet">
           <span><b>${app.state.coins}</b> coins</span>
-          <span><b>${app.state.wins}</b> wins</span>
+          <span><b>${app.state.wins}</b> ${app.state.wins === 1 ? "win" : "wins"}</span>
         </div>
       </header>`;
   }
@@ -433,19 +433,21 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
     return `
       <div class="pack-shop">
         ${data().packTypes
-          .map(
-            (packType) => `
-              <div class="pack-shop-item">
+          .map((packType) => {
+            // Nothing new left in it: not for sale, so coins are never spent on an empty pack.
+            const soldOut = app.getPackStock(packType.id) < 1;
+            return `
+              <div class="pack-shop-item ${soldOut ? "is-sold-out" : ""}">
                 <div>
                   <strong>${escapeHtml(packType.name)}</strong>
-                  <span>${escapeHtml(packType.description)}</span>
+                  <span>${soldOut ? "You have every card this pack can give." : escapeHtml(packType.description)}</span>
                 </div>
                 <button class="secondary-btn" type="button" data-action="buy-pack" data-pack-type="${escapeHtml(packType.id)}"
-                  ${app.state.coins < packType.cost ? "disabled" : ""}>
-                  ${packType.cost} coins
+                  ${soldOut || app.state.coins < packType.cost ? "disabled" : ""}>
+                  ${soldOut ? "All collected" : `${packType.cost} coins`}
                 </button>
-              </div>`,
-          )
+              </div>`;
+          })
           .join("")}
       </div>`;
   }
@@ -468,11 +470,12 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
   /** What to do with your winnings: shown on the squad screen when there is something to open or buy. */
   function news(app) {
     const packs = app.getPackCount();
-    const cheapest = Math.min(...data().packTypes.map((pack) => pack.cost));
+    // A pack they can pay for that still has something new in it.
+    const canBuy = data().packTypes.some((pack) => app.state.coins >= pack.cost && app.getPackStock(pack.id) > 0);
     const milestone = app.state.lastMilestone ? `<strong>${escapeHtml(app.state.lastMilestone)}</strong>` : "";
     let line = "";
     if (packs > 0) line = `${packs === 1 ? "A pack is" : `${packs} packs are`} waiting to be opened.`;
-    else if (app.state.coins >= cheapest && !app.isCollectionComplete()) line = `You have ${app.state.coins} coins: enough for a pack.`;
+    else if (canBuy) line = `You have ${app.state.coins} coins: enough for a pack.`;
     if (!milestone && !line) return "";
     return `
       <div class="news">
@@ -687,7 +690,7 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
         ${pageHeader(
           "Packs",
           opened
-            ? `You opened a ${packTitle}.`
+            ? `You opened ${/^[aeiou]/i.test(packTitle) ? "an" : "a"} ${packTitle}.`
             : packCount > 0
               ? `${waiting}.`
               : "No packs waiting. Buy one with the coins you win in matches.",
@@ -752,9 +755,13 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
             `<li class="${goal.team === 0 ? "for" : "against"}">${escapeHtml(goal.name)}${goal.own ? " (own goal)" : ""} <span>${minute(goal)}</span></li>`,
         )
         .join("");
-      // A friendly changes nothing in the save, so it is never handed to finishMatch.
+      // A friendly changes nothing in the save, so it is never recorded. A career match is banked now,
+      // at the whistle, so closing the page on this screen loses nothing.
       app.pendingMatchResult = friendly ? null : result;
       app.friendlyOver = friendly;
+      app.resultShownAt = performance.now();
+      if (!friendly) app.recordMatch(result);
+      stage.classList.add("is-over");
       const heading = friendly
         ? result.drawn
           ? "It's a draw"
@@ -794,6 +801,16 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
       `;
     };
 
+    // Enter (or A on a controller) leaves the result screen. Enter is also a shoot key in a two-player
+    // match, so a press in the first second, while people are still mashing buttons, is ignored.
+    const leaveResult = () => {
+      if (!app.pendingMatchResult && !app.friendlyOver) return false;
+      if (performance.now() - app.resultShownAt < 1000) return true;
+      if (app.pendingMatchResult) app.finishMatch(app.pendingMatchResult);
+      else app.setScreen("lineup");
+      return true;
+    };
+
     import("./match3d/MatchGame.mjs")
       .then(({ MatchGame }) => {
         if (!app.root.contains(stage)) return;
@@ -807,6 +824,7 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
           offside: app.state.offside !== false,
           onEnd,
           onQuit: () => app.setScreen("lineup"),
+          onContinue: leaveResult,
         });
         window.__game = app.currentGame;
         bindTouchControls(app);
@@ -820,14 +838,8 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
       });
 
     app.currentMatchKeyHandler = function (event) {
-      if (event.key !== "Enter") return;
-      if (app.pendingMatchResult) {
-        event.preventDefault();
-        app.finishMatch(app.pendingMatchResult);
-      } else if (app.friendlyOver) {
-        event.preventDefault();
-        app.setScreen("lineup");
-      }
+      if (event.key !== "Enter" || event.repeat) return;
+      if (leaveResult()) event.preventDefault();
     };
     window.addEventListener("keydown", app.currentMatchKeyHandler);
   }

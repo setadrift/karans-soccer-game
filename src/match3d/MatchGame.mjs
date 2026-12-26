@@ -4,11 +4,15 @@ import { Sound } from "./audio/Sound.mjs";
 import { DT, TEAMMATE, rivalBrain } from "./config.mjs";
 import { Hud } from "./hud/Hud.mjs";
 import { Input } from "./input/Input.mjs";
+import { createResolutionGovernor } from "./resolution.mjs";
 import { MatchSim } from "./sim/MatchSim.mjs";
 import { HOME_KIT, RIVALS, buildHomeSquad, buildRivalSquad } from "./sim/squads.mjs";
 import { MatchView } from "./view/MatchView.mjs";
 
 const MAX_STEPS = 10; // per frame; beyond this the match slows down instead of freezing
+
+// What the last match learned about this machine, so the next one does not have to find out again.
+const learned = { ratio: 0, pointless: false };
 
 // Stand-ins for a match shown behind the menus, which nobody plays, hears or needs a display for.
 const NO_HUD = { onEvent() {}, update() {}, setReplay() {}, setMuted() {}, destroy() {} };
@@ -23,11 +27,13 @@ export class MatchGame {
    * no display, no sound, no controls.
    */
   constructor(stage, {
-    captain, cards, wins = 0, tier = "easy", players = 1, offside = true, friendly = false, attract = false, seed, onEnd, onQuit,
+    captain, cards, wins = 0, tier = "easy", players = 1, offside = true, friendly = false, attract = false, seed,
+    onEnd, onQuit, onContinue,
   } = {}) {
     this.stage = stage;
     this.onEnd = onEnd;
     this.onQuit = onQuit;
+    this.onContinue = onContinue;
     this.attract = attract;
     if (attract) players = 0;
     const rival = RIVALS[tier] || RIVALS.easy;
@@ -57,17 +63,23 @@ export class MatchGame {
     stage.appendChild(this.canvas);
     this.view = new MatchView(this.canvas, this.sim);
     if (attract) this.view.maxPixelRatio = 1.25;
+    // Start one step sharper than the last match ended on, in case that was a passing slowdown.
+    if (learned.ratio) this.view.maxPixelRatio = Math.min(this.view.maxPixelRatio, learned.ratio / 0.8);
+    this.governor = null;
+    this.adaptive = !learned.pointless;
     this.sound = new Sound({ silent: attract });
     const toggleSound = () => this.hud.setMuted(this.sound.toggleMuted());
+    this.input = attract ? NO_INPUT : new Input({ players: Math.max(1, players), onPause: () => this.togglePause(), onMute: toggleSound });
     this.hud = attract
       ? NO_HUD
       : new Hud(stage, this.sim, {
           onResume: () => this.setPaused(false),
           onQuit: () => this.quit(),
           onSound: toggleSound,
+          onPause: () => this.togglePause(),
+          device: (i) => this.input.device[i] || "keys",
           muted: this.sound.muted,
         });
-    this.input = attract ? NO_INPUT : new Input({ players: Math.max(1, players), onPause: () => this.togglePause(), onMute: toggleSound });
     this.replaying = false;
 
     this.paused = false;
@@ -108,8 +120,10 @@ export class MatchGame {
     this.frames[this.frameCount % this.frames.length] = gap;
     this.frameCount += 1;
     const dt = Math.min(0.1, gap / 1000);
+    this.keepUp(gap);
 
     const sim = this.sim;
+    this.pollController();
     if (this.replaying) {
       this.showReplay(dt);
       return;
@@ -179,6 +193,43 @@ export class MatchGame {
     }
     this.view.render();
     this.hud.update(dt, this.paused);
+  }
+
+  /** Soften the picture on a machine that cannot draw it in time (see resolution.mjs). */
+  keepUp(gap) {
+    if (!this.adaptive) return;
+    if (!this.governor) this.governor = createResolutionGovernor(this.view.pixelRatio);
+    if (this.paused || (typeof document !== "undefined" && document.hidden)) {
+      this.governor.reset();
+      return;
+    }
+    const ratio = this.governor.feed(gap);
+    if (ratio === null) return;
+    this.view.maxPixelRatio = ratio;
+    learned.ratio = this.governor.helped ? ratio : 0;
+    learned.pointless = !this.governor.helped;
+    this.onResize();
+  }
+
+  /**
+   * Controller buttons that have to work whether or not the engine is reading the pads: Start on any
+   * controller pauses and resumes, and A or Start leaves the result screen.
+   */
+  pollController() {
+    if (this.attract || typeof navigator === "undefined" || !navigator.getGamepads) return;
+    let start = false;
+    let go = false;
+    for (const gp of navigator.getGamepads()) {
+      if (!gp || !gp.connected || gp.mapping !== "standard") continue;
+      start = start || Boolean(gp.buttons[9]?.pressed);
+      go = go || Boolean(gp.buttons[0]?.pressed);
+    }
+    const was = this.controllerHeld;
+    this.controllerHeld = { start, go };
+    if (!was) return; // first look: a button already down does not count
+    if (this.ended) {
+      if (((start && !was.start) || (go && !was.go)) && this.onContinue) this.onContinue();
+    } else if (start && !was.start) this.togglePause();
   }
 
   togglePause() {

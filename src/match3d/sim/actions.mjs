@@ -20,7 +20,9 @@ const KICK_TIMES = {
 export function startKick(sim, p, kind, spec) {
   const [at, end] = KICK_TIMES[kind];
   const heading = headingOf(spec.dx, spec.dz);
-  const swing = Math.max(0, Math.abs(angleDelta(p.heading, heading)) - 1.1) * 0.055;
+  // Turning to hit it the other way takes longer, but a pass is always away within 0.14 s of the button.
+  const turn = Math.max(0, Math.abs(angleDelta(p.heading, heading)) - 1.1) * 0.055;
+  const swing = kind === "pass" || kind === "through" ? Math.min(turn, 0.14 - at) : turn;
   const b = sim.ball;
   const side = -(b.x - p.x) * Math.cos(p.heading) + (b.z - p.z) * Math.sin(p.heading);
   p.act = {

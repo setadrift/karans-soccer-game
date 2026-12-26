@@ -20,14 +20,19 @@
 
   function loadState() {
     const initial = createInitialState();
-    const raw = localStorage.getItem(SAVE_KEY);
-
-    if (!raw) {
-      return initial;
-    }
+    // A whole number that is not negative, whatever the save holds.
+    const count = (value, fallback) => (Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback);
 
     try {
+      // Reading storage can itself fail (private windows, blocked storage): then play without a save.
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) {
+        return initial;
+      }
       const saved = JSON.parse(raw);
+      if (!saved || typeof saved !== "object") {
+        return initial;
+      }
       const validIds = new Set(window.GAME_DATA.allPlayers.map((player) => player.id));
       const unlockedPlayerIds = Array.isArray(saved.unlockedPlayerIds)
         ? saved.unlockedPlayerIds.filter((id) => validIds.has(id))
@@ -58,10 +63,10 @@
 
       return {
         ...initial,
-        coins: Number.isFinite(saved.coins) ? saved.coins : initial.coins,
+        coins: count(saved.coins, initial.coins),
         packQueue,
-        wins: Number.isFinite(saved.wins) ? saved.wins : initial.wins,
-        losses: Number.isFinite(saved.losses) ? saved.losses : initial.losses,
+        wins: count(saved.wins, initial.wins),
+        losses: count(saved.losses, initial.losses),
         selectedDraft,
         selectedPlayerId,
         offside: saved.offside !== false,
@@ -96,7 +101,12 @@
         screen: "start",
         lastPackResult: null,
       };
-      localStorage.setItem(SAVE_KEY, JSON.stringify(saveState));
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(saveState));
+      } catch (error) {
+        // Storage is full or switched off: the game carries on, it just cannot remember this.
+        console.warn("Could not save progress.", error);
+      }
     },
 
     setScreen(screen) {
@@ -195,30 +205,43 @@
       this.render();
     },
 
-    finishMatch(result) {
-      if (!result) {
+    /**
+     * Bank a finished match. Called at the final whistle, so closing the page on the result screen
+     * loses nothing. Counting the same result twice is not possible.
+     */
+    recordMatch(result) {
+      if (!result || result.recorded) {
         return;
       }
+      result.recorded = true;
 
       if (result.won) {
         this.state.wins += 1;
         this.state.coins += 125;
         this.state.lastMilestone = this.getMilestoneMessage(this.state.wins);
-        this.state.screen = "lineup";
       } else if (result.drawn) {
         // Level after next-goal-wins ran out: no win, no loss, a few coins for the effort.
         this.state.coins += 40;
         this.state.lastMilestone = null;
-        this.state.screen = "lineup";
       } else {
         this.state.losses += 1;
         this.state.coins += 10;
         this.state.lastMilestone = null;
-        this.state.screen = "lineup";
       }
 
-      this.pendingMatchResult = null;
       this.state.lastPackResult = null;
+      this.save();
+    },
+
+    /** Leave the result screen for the squad screen. */
+    finishMatch(result) {
+      if (!result) {
+        return;
+      }
+
+      this.recordMatch(result);
+      this.pendingMatchResult = null;
+      this.state.screen = "lineup";
       this.save();
       this.render();
     },
@@ -297,9 +320,36 @@
       this.render();
     },
 
+    /**
+     * How many new cards a pack of this type could still give, allowing for the packs already waiting
+     * to be opened. At zero the shop stops selling it, so nobody pays for a pack with nothing in it.
+     */
+    getPackStock(packTypeId) {
+      const packType = window.GAME_DATA.getPackTypeById(packTypeId);
+      const waiting = (kinds) =>
+        this.state.packQueue.filter((id) => kinds.includes(window.GAME_DATA.getPackTypeById(id).kind)).length;
+
+      if (packType.kind === "special") {
+        const locked = window.GAME_DATA.specialCards.filter((card) => !this.isSpecialUnlocked(card.id)).length;
+        return Math.max(0, locked - waiting(["special"]));
+      }
+
+      const lockedLegends = window.GAME_DATA.legendCards.filter((player) => !this.isUnlocked(player.id)).length;
+      const left = Math.max(0, lockedLegends - waiting(["draft", "fixed-draft"]));
+      if (packType.kind !== "fixed-draft") {
+        return left;
+      }
+
+      // A pack tied to one draft is only worth its price while that draft has cards left.
+      const lockedInDraft = window.GAME_DATA.getDraftByName(packType.draft)
+        .ids.map((id) => window.GAME_DATA.getPlayerById(id))
+        .filter((player) => player.rarity !== "Starter" && !this.isUnlocked(player.id)).length;
+      return Math.min(left, Math.max(0, lockedInDraft - waiting(["fixed-draft"])));
+    },
+
     buyPack(packTypeId = "target-draft") {
       const packType = window.GAME_DATA.getPackTypeById(packTypeId);
-      if (this.state.coins < packType.cost) {
+      if (this.state.coins < packType.cost || this.getPackStock(packType.id) < 1) {
         return;
       }
 
@@ -345,7 +395,11 @@
       if (!confirmed) {
         return;
       }
-      localStorage.removeItem(SAVE_KEY);
+      try {
+        localStorage.removeItem(SAVE_KEY);
+      } catch (error) {
+        // Nothing was stored, so there is nothing to remove.
+      }
       this.state = createInitialState();
       this.render();
     },

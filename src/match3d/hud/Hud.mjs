@@ -12,6 +12,16 @@ const DUO_KEYS = [
   { move: "W A S D", sprint: "Left Shift", pass: "F", shoot: "G", shootAlt: "Space", lob: "H", through: "T" },
   { move: "Arrows", sprint: "Right Shift", pass: "K", shoot: "L", shootAlt: "Enter", lob: ";", through: "O" },
 ];
+// The same buttons on a controller and on a touch screen.
+const PAD_KEYS = { move: "Left stick", sprint: "RT", pass: "A", shoot: "B", lob: "X", through: "Y" };
+const TOUCH_KEYS = { move: "Stick", sprint: "Sprint", pass: "Pass", shoot: "Shoot", lob: "Lob", through: "Thru" };
+// What the four touch buttons do, which changes with what your player is doing.
+const TOUCH_LABELS = {
+  attack: { pass: "Pass", shoot: "Shoot", lob: "Lob", through: "Thru" },
+  defend: { pass: "Switch", shoot: "Tackle", lob: "Slide", through: "Keeper" },
+  keeper: { pass: "Throw", shoot: "Kick", lob: "Kick", through: "Throw" },
+  restart: { pass: "Pass", shoot: "Shoot", lob: "Cross", through: "Thru" },
+};
 const MARKERS = ["#ffe14a", "#59e0ff"]; // the same colours as the rings under the players
 
 // With two people there is one small row of hints each, so the labels are kept to a word.
@@ -33,10 +43,13 @@ const keyList = (k) => `
   <span><kbd>${k.lob}</kbd> lob or cross / slide</span><span><kbd>${k.through}</kbd> through ball / keeper out</span>`;
 
 export class Hud {
-  constructor(root, sim, { onResume, onQuit, onSound, muted = false } = {}) {
+  /** `device(i)` says what person `i` last used: "keys", "pad" or "touch". */
+  constructor(root, sim, { onResume, onQuit, onSound, onPause, device = () => "keys", muted = false } = {}) {
     this.sim = sim;
     this.duo = sim.humans.length > 1;
     this.keys = this.duo ? DUO_KEYS : SOLO_KEYS;
+    this.device = device;
+    this.touchButtons = [...root.querySelectorAll("[data-touch-button]")];
     this.el = document.createElement("div");
     this.el.className = `m3d-hud${this.duo ? " duo" : ""}`;
     const [home, away] = sim.teams;
@@ -50,18 +63,16 @@ export class Hud {
         </div>
         ${this.duo ? `<div class="m3d-charge" data-charge hidden><i></i></div><div class="m3d-panel-hints" data-panel-hints></div>` : ""}
       </div>`;
-    const skip = this.duo
-      ? `Press <kbd>${this.keys[0].pass}</kbd> or <kbd>${this.keys[1].pass}</kbd> to skip`
-      : `Press <kbd>${this.keys[0].pass}</kbd> to skip`;
     this.el.innerHTML = `
       <div class="m3d-score" aria-live="polite">
         <span class="m3d-team"><i style="background:${home.kit.shirt}"></i>${escapeHtml(home.short)}</span>
         <b data-score>0 - 0</b>
         <span class="m3d-team">${escapeHtml(away.short)}<i style="background:${away.kit.shirt}"></i></span>
         <span class="m3d-clock" data-clock>0:00</span>
+        <button class="m3d-pause-btn" type="button" tabindex="-1" data-pause-btn aria-label="Pause" title="Pause (Esc)"><i></i><i></i></button>
       </div>
       <div class="m3d-banner" data-banner hidden><strong></strong><span></span></div>
-      <div class="m3d-replay" data-replay hidden><b>REPLAY</b><span>${skip}</span></div>
+      <div class="m3d-replay" data-replay hidden><b>REPLAY</b><span data-skip></span></div>
       ${sim.humans.map((h, i) => panel(i)).join("")}
       <div class="m3d-power" data-power hidden><i></i></div>
       <canvas class="m3d-radar" data-radar width="176" height="116" aria-hidden="true"></canvas>
@@ -77,6 +88,7 @@ export class Hud {
                 </div>`
               : `<div class="m3d-keys">${keyList(this.keys[0])}</div>`
           }
+          <p class="m3d-pad-note">On a controller: stick to run, RT sprint, A pass, B shoot, X lob, Y through ball, Start pause.</p>
           <button class="primary-btn" type="button" data-resume>Resume</button>
           <button class="secondary-btn" type="button" data-sound></button>
           <button class="secondary-btn" type="button" data-quit>Quit match</button>
@@ -92,6 +104,7 @@ export class Hud {
     this.hints = q("hints");
     this.pause = q("pause");
     this.replayTag = q("replay");
+    this.skipText = q("skip");
     this.soundButton = q("sound");
     this.panels = [...this.el.querySelectorAll("[data-panel]")].map((el) => ({
       el,
@@ -103,11 +116,19 @@ export class Hud {
       hints: q("panel-hints", el),
       id: -2,
       mode: "",
+      device: "",
       charging: false,
     }));
-    q("resume").addEventListener("click", () => onResume && onResume());
-    q("quit").addEventListener("click", () => onQuit && onQuit());
-    this.soundButton.addEventListener("click", () => onSound && onSound());
+    // A clicked button keeps the keyboard's attention, and Space and Enter are shoot keys: let go of it.
+    const click = (name, run) =>
+      q(name).addEventListener("click", (event) => {
+        event.currentTarget.blur();
+        if (run) run();
+      });
+    click("resume", onResume);
+    click("quit", onQuit);
+    click("sound", onSound);
+    click("pause-btn", onPause);
     this.setMuted(muted);
     this.bannerLeft = 0;
     this.shown = { score: "", clock: "" };
@@ -128,8 +149,19 @@ export class Hud {
     this.soundButton.textContent = muted ? "Sound: off (M)" : "Sound: on (M)";
   }
 
+  /** The names of person `i`'s buttons, on whatever they are playing with. */
+  keysFor(i) {
+    const device = this.device(i);
+    return device === "pad" ? PAD_KEYS : device === "touch" ? TOUCH_KEYS : this.keys[i];
+  }
+
   /** While a goal is being shown again, everything about controlling a player is put away. */
   setReplay(on) {
+    if (on) {
+      const names = [...new Set(this.sim.humans.map((h, i) => this.keysFor(i).pass))];
+      const verb = this.device(0) === "touch" && !this.duo ? "Tap" : "Press";
+      this.skipText.innerHTML = `${verb} ${names.map((name) => `<kbd>${escapeHtml(name)}</kbd>`).join(" or ")} to skip`;
+    }
     this.replayTag.hidden = !on;
     this.el.classList.toggle("replaying", on);
   }
@@ -154,12 +186,26 @@ export class Hud {
     else if (e.type === "cut") {
       const kind = e.extra?.kind;
       const who = sim.humans.findIndex((h) => h.team === e.extra?.team);
-      const k = who >= 0 ? this.keys[who] : null;
+      const k = who >= 0 ? this.keysFor(who) : null;
+      const touch = who >= 0 && this.device(who) === "touch";
       const label = this.duo && who >= 0 ? `Player ${who + 1}: ` : "";
+      const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
       if (kind === "kickoff") {
-        if (k && sim.clock < 1 && sim.half === 1) this.say("Kick-off", `${label}press ${k.pass} to pass`.replace(/^p/, "P"), 3);
+        if (sim.clock < 1 && sim.half > 1 && sim.humans.length) {
+          // The teams have swapped ends: say which way everybody is going now.
+          const arrow = (team) => (sim.teams[team].dir > 0 ? "→" : "←");
+          const detail = this.duo
+            ? sim.humans.map((h, i) => `Player ${i + 1} ${arrow(h.team)}`).join("   ")
+            : `You now attack ${arrow(sim.humans[0].team)}`;
+          this.say(sim.half === 2 ? "Second half" : "Next goal wins", detail, 3.2);
+        } else if (k && sim.clock < 1 && sim.half === 1) {
+          // A phone held upright shows a thin strip of the pitch.
+          const sideways = touch && typeof innerWidth === "number" && innerHeight > innerWidth * 1.2;
+          const how = touch ? `tap ${k.pass}` : `press ${k.pass} to pass`;
+          this.say("Kick-off", capital(`${label}${how}${sideways ? ". Turn the screen sideways to see more" : ""}`), sideways ? 4.5 : 3);
+        }
       } else if (RESTART_NAMES[kind]) {
-        this.say(RESTART_NAMES[kind], k ? `${label}aim, then ${k.pass}, ${k.shoot} or ${k.lob}`.replace(/^a/, "A") : "", 2);
+        this.say(RESTART_NAMES[kind], k ? capital(`${label}aim, then ${k.pass}, ${k.shoot} or ${k.lob}`) : "", 2);
       }
     }
   }
@@ -178,8 +224,9 @@ export class Hud {
     let clock;
     if (sim.half === 3) {
       // Counts down: if nobody scores before it runs out, the match is a draw.
+      // Once it reaches zero, play only goes on until the attack in progress is over.
       const left = Math.ceil(sim.goldenLeft());
-      clock = `NEXT GOAL WINS ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      clock = left > 0 ? `NEXT GOAL WINS ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "LAST ATTACK";
     }
     else {
       const minute = sim.minute();
@@ -223,10 +270,14 @@ export class Hud {
         else if (sim.held === p.id) mode = "keeper";
         else if (sim.owner === p.id || (sim.owner < 0 && sim.control === p.team && sim.pass && sim.pass.to === p.id)) mode = "attack";
       }
-      if (mode !== panel.mode) {
+      const device = this.device(i);
+      if (mode !== panel.mode || device !== panel.device) {
         panel.mode = mode;
-        const html = hintsFor(mode, this.keys[i], this.duo).map(([key, label]) => `<span><kbd>${key}</kbd>${label}</span>`).join("");
+        panel.device = device;
+        const html = hintsFor(mode, this.keysFor(i), this.duo).map(([key, label]) => `<span><kbd>${escapeHtml(key)}</kbd>${label}</span>`).join("");
         (this.duo ? panel.hints : this.hints).innerHTML = html;
+        // The touch buttons belong to the first person, and say what they do right now.
+        if (i === 0) for (const button of this.touchButtons) button.textContent = TOUCH_LABELS[mode][button.dataset.touchButton] || button.textContent;
       }
     }
 

@@ -34,7 +34,10 @@ const newPad = () => ({
 });
 
 export class Input {
-  /** `players` is how many people are playing here: 1 or 2. `onPause` is called for Escape, P or Start, `onMute` for M. */
+  /**
+   * `players` is how many people are playing here: 1 or 2. `onPause` is called for Escape or P, `onMute` for M.
+   * A controller's Start button is listened for by the match itself, since it has to work while paused.
+   */
   constructor({ players = 1, onPause = null, onMute = null, target = window } = {}) {
     this.target = target;
     this.onPause = onPause;
@@ -48,9 +51,12 @@ export class Input {
     });
     // Edges waiting to be handed to the engine, and the held state last seen from each controller.
     this.edges = this.layouts.map(() => ({ passDown: false, shootDown: false, shootUp: false, lobDown: false, throughDown: false }));
-    this.padHeld = this.layouts.map(() => ({ pass: false, shoot: false, lob: false, through: false, start: false }));
+    this.padHeld = this.layouts.map(() => ({ pass: false, shoot: false, lob: false, through: false }));
     this.virtual = { x: 0, z: 0, sprint: false, pass: false, shoot: false, lob: false, through: false };
     this.enabled = true;
+    // What each person last used ("keys", "pad" or "touch"), so the display can name the right buttons.
+    const touchFirst = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+    this.device = this.layouts.map((layout, i) => (i === 0 && touchFirst ? "touch" : "keys"));
 
     this.onKeyDown = (event) => {
       if (event.code === "Escape" || event.code === "KeyP") {
@@ -69,6 +75,7 @@ export class Input {
       const [player, action] = hit;
       const was = this.held(player, action);
       this.keys.add(event.code);
+      this.device[player] = "keys";
       if (!was) this.press(player, action);
     };
     this.onKeyUp = (event) => {
@@ -106,15 +113,18 @@ export class Input {
   setVirtualAxis(x, y) {
     this.virtual.x = x;
     this.virtual.z = y;
+    if (Math.hypot(x, y) > 0.05) this.device[0] = "touch";
   }
 
   setVirtualSprint(on) {
     this.virtual.sprint = Boolean(on);
+    if (on) this.device[0] = "touch";
   }
 
   setVirtualButton(action, down) {
     if (!BUTTONS.includes(action) || this.virtual[action] === Boolean(down)) return;
     this.virtual[action] = Boolean(down);
+    if (down) this.device[0] = "touch";
     if (down) this.press(0, action);
     else this.release(0, action);
   }
@@ -165,9 +175,11 @@ export class Input {
         if (Math.hypot(sx, sz) > STICK_DEADZONE) {
           x = sx;
           z = sz;
+          this.device[i] = "pad";
         } else if (dx || dz) {
           x = dx;
           z = dz;
+          this.device[i] = "pad";
         }
         pad.rx = gp.axes[2] || 0;
         pad.ry = gp.axes[3] || 0;
@@ -175,17 +187,20 @@ export class Input {
         sprint = sprint || down(PAD_BUTTONS.sprint);
         for (const b of BUTTONS) {
           const now = down(PAD_BUTTONS[b]);
+          if (now) this.device[i] = "pad";
           if (now && !heldBefore[b]) this.press(i, b);
           if (!now && heldBefore[b] && !buttons[b]) this.release(i, b);
           heldBefore[b] = now;
           buttons[b] = buttons[b] || now;
         }
-        const start = Boolean(gp.buttons[9]?.pressed);
-        if (start && !heldBefore.start && this.onPause) this.onPause();
-        heldBefore.start = start;
       } else {
         pad.rx = 0;
         pad.ry = 0;
+        // The controller has gone (unplugged, or asleep): let go of whatever it was holding.
+        for (const b of BUTTONS) {
+          if (heldBefore[b] && !buttons[b]) this.release(i, b);
+          heldBefore[b] = false;
+        }
       }
 
       const mag = Math.hypot(x, z);

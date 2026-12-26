@@ -6,7 +6,7 @@
     "dev": "vite --host 127.0.0.1 --port 8020",
     "build": "vite build",
     "check": "find src tests \\( -name '*.js' -o -name '*.mjs' \\) -print0 | xargs -0 -n1 node --check",
-    "test": "node tests/pack-flow-smoke.js && node --test tests/careers.test.mjs tests/career-sheet.test.mjs tests/match-sim.test.mjs",
+    "test": "node tests/pack-flow-smoke.js && node --test tests/careers.test.mjs tests/career-sheet.test.mjs tests/resolution.test.mjs tests/match-sim.test.mjs",
     "test:smoke": "node tests/pack-flow-smoke.js"
   },
   "dependencies": {

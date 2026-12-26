@@ -26,7 +26,8 @@ Then open http://127.0.0.1:8020.
 
 Esc pauses. M turns the sound on and off. Controllers and touch screens work too.
 
-A match is two halves. If it is level at full time, the next goal wins. A win pays 125 coins and a
+A match is two halves. If it is level at full time, the next goal wins: there are two and a half
+minutes to find it, and if nobody does the match is a draw. A win pays 125 coins, a draw 40 and a
 loss 10. A two-player friendly changes nothing in your save.
 
 ## Check it
