@@ -1,8 +1,6 @@
 (function () {
-  const USE_REALISM_ENGINE = true;
-  const ENGINE_QUERY =
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("engine") : null;
-  const USE_CANVAS_ENGINE = ENGINE_QUERY === "canvas";
+  // Filled in when the game is built; empty while developing.
+  const BUILD_STAMP = typeof __BUILD_STAMP__ !== "undefined" ? __BUILD_STAMP__ : "";
 
   function escapeHtml(value) {
     return String(value)
@@ -620,28 +618,8 @@
     const difficulty = app.getDifficultyTier();
 
     app.root.innerHTML = `
-      <section class="match-screen">
-        <div class="match-topbar">
-          <button class="secondary-btn" type="button" data-action="lineup">Exit</button>
-          <div>
-            <span class="mini-label">Captain</span>
-            <strong>${escapeHtml(selectedPlayer.name)}</strong>
-          </div>
-          <div>
-            <span class="mini-label">Controls</span>
-            <strong>WASD / Arrows + Shift sprint + J pass + hold Space/K shoot + L tackle</strong>
-          </div>
-          <div>
-            <span class="mini-label">AI</span>
-            <strong>${escapeHtml(difficulty.label)}</strong>
-          </div>
-          <div>
-            <span class="mini-label">Mode</span>
-            <strong>11v11</strong>
-          </div>
-        </div>
-        <div class="field-wrap">
-          <canvas id="match-canvas" width="900" height="520" aria-label="Top-down soccer match"></canvas>
+      <section class="match-screen m3d-screen">
+        <div class="field-wrap m3d-stage" id="match-stage">
           <div id="match-result" class="match-result" aria-live="polite"></div>
           <div class="touch-controls" aria-label="Touch controls">
             <div class="touch-stick" data-touch-stick aria-label="Move">
@@ -649,9 +627,10 @@
               <span class="touch-stick-knob" aria-hidden="true"></span>
             </div>
             <div class="touch-actions" aria-label="Actions">
-              <button type="button" data-touch-action="pass" aria-label="Pass">Pass</button>
-              <button type="button" data-touch-action="shoot" aria-label="Shoot">Shoot</button>
-              <button type="button" data-touch-action="tackle" aria-label="Tackle">Tackle</button>
+              <button type="button" data-touch-button="pass" aria-label="Pass or switch player">Pass</button>
+              <button type="button" data-touch-button="shoot" aria-label="Shoot or tackle">Shoot</button>
+              <button type="button" data-touch-button="lob" aria-label="Lob or slide">Lob</button>
+              <button type="button" data-touch-button="through" aria-label="Through ball">Thru</button>
               <button type="button" data-touch-sprint aria-label="Sprint">Sprint</button>
             </div>
           </div>
@@ -659,41 +638,22 @@
       </section>
     `;
 
-    const canvas = app.root.querySelector("#match-canvas");
+    const stage = app.root.querySelector("#match-stage");
     const resultOverlay = app.root.querySelector("#match-result");
 
     const gameOptions = {
       wins: app.state.wins,
       unlockedPlayers: window.GAME_DATA.allPlayers.filter((player) => app.isUnlocked(player.id)),
       onEnd(result) {
-        const stats = result.stats || {
-          home: {
-            shots: 0,
-            passAttempts: 0,
-            passes: 0,
-            passesCompleted: 0,
-            tackleAttempts: 0,
-            tackles: 0,
-            tacklesWon: 0,
-            saves: 0,
-            possessionTime: 0,
-          },
-          away: {
-            shots: 0,
-            passAttempts: 0,
-            passes: 0,
-            passesCompleted: 0,
-            tackleAttempts: 0,
-            tackles: 0,
-            tacklesWon: 0,
-            saves: 0,
-            possessionTime: 0,
-          },
-        };
-        const homeTacklesWon = stats.home.tacklesWon ?? stats.home.tackles ?? 0;
-        const awayTacklesWon = stats.away.tacklesWon ?? stats.away.tackles ?? 0;
-        const totalPossession = stats.home.possessionTime + stats.away.possessionTime || 1;
-        const homePossession = Math.round((stats.home.possessionTime / totalPossession) * 100);
+        const { home, away } = result.stats;
+        const share = Math.round(home.possessionShare * 100);
+        const minute = (goal) => (goal.minute.extra ? `${goal.minute.base}+${goal.minute.extra}'` : `${goal.minute.base}'`);
+        const goals = result.goals
+          .map(
+            (goal) =>
+              `<li class="${goal.team === 0 ? "for" : "against"}">${escapeHtml(goal.name)}${goal.own ? " (own goal)" : ""} <span>${minute(goal)}</span></li>`,
+          )
+          .join("");
         app.pendingMatchResult = result;
         resultOverlay.classList.add("is-visible");
         resultOverlay.innerHTML = `
@@ -701,14 +661,15 @@
             ${result.won ? `<div class="confetti match-confetti" aria-hidden="true">${confettiMarkup()}</div>` : ""}
             <p class="game-label">${result.won ? "Match won" : "Match lost"}</p>
             <h2>${result.playerScore} - ${result.aiScore}</h2>
+            <p class="result-teams">${escapeHtml(result.teams[0])} v ${escapeHtml(result.teams[1])}</p>
+            ${goals ? `<ul class="result-goals" aria-label="Goals">${goals}</ul>` : ""}
             <div class="match-stat-grid" aria-label="Match stats">
-              <span>Shots <strong>${stats.home.shots}-${stats.away.shots}</strong></span>
-              <span>Passes <strong>${stats.home.passesCompleted ?? stats.home.passes}-${stats.away.passesCompleted ?? stats.away.passes}</strong></span>
-              <span>Attempts <strong>${stats.home.passAttempts ?? 0}-${stats.away.passAttempts ?? 0}</strong></span>
-              <span>Tackles won <strong>${homeTacklesWon}-${awayTacklesWon}</strong></span>
-              <span>Tackle att <strong>${stats.home.tackleAttempts ?? 0}-${stats.away.tackleAttempts ?? 0}</strong></span>
-              <span>Saves <strong>${stats.home.saves}-${stats.away.saves}</strong></span>
-              <span>Possession <strong>${homePossession}-${100 - homePossession}</strong></span>
+              <span>Shots <strong>${home.shots} - ${away.shots}</strong></span>
+              <span>On target <strong>${home.onTarget} - ${away.onTarget}</strong></span>
+              <span>Passes <strong>${home.passesCompleted}/${home.passes} - ${away.passesCompleted}/${away.passes}</strong></span>
+              <span>Tackles won <strong>${home.tacklesWon} - ${away.tacklesWon}</strong></span>
+              <span>Saves <strong>${home.saves} - ${away.saves}</strong></span>
+              <span>Possession <strong>${share}% - ${100 - share}%</strong></span>
             </div>
             <p>${result.won ? "You earned 125 coins." : "You earned 10 coins."}</p>
             <button class="primary-btn" type="button" data-action="finish-match">
@@ -719,25 +680,27 @@
       },
     };
 
-    if (USE_REALISM_ENGINE && !USE_CANVAS_ENGINE) {
-      import("./match/MatchGame.mjs")
-        .then(({ MatchGame }) => {
-          if (!app.root.contains(canvas)) return;
-          app.currentGame = new MatchGame(canvas, selectedPlayer, gameOptions);
-          window.__game = app.currentGame;
-          bindTouchControls(app);
-        })
-        .catch((error) => {
-          console.error("Realism engine failed to load; falling back to canvas engine.", error);
-          app.currentGame = new window.SoccerGame(canvas, selectedPlayer, gameOptions);
-          window.__game = app.currentGame;
-          bindTouchControls(app);
+    import("./match3d/MatchGame.mjs")
+      .then(({ MatchGame }) => {
+        if (!app.root.contains(stage)) return;
+        app.currentGame = new MatchGame(stage, {
+          captain: selectedPlayer,
+          cards: gameOptions.unlockedPlayers,
+          wins: gameOptions.wins,
+          tier: difficulty.id,
+          onEnd: gameOptions.onEnd,
+          onQuit: () => app.setScreen("lineup"),
         });
-    } else {
-      app.currentGame = new window.SoccerGame(canvas, selectedPlayer, gameOptions);
-      window.__game = app.currentGame;
-      bindTouchControls(app);
-    }
+        window.__game = app.currentGame;
+        bindTouchControls(app);
+      })
+      .catch((error) => {
+        console.error("The match could not start.", error);
+        stage.insertAdjacentHTML(
+          "beforeend",
+          `<div class="match-result is-visible"><div class="result-panel"><h2>The match could not start</h2><p>${escapeHtml(error && error.message ? error.message : error)}</p><button class="primary-btn" type="button" data-action="lineup">Back to lineup</button></div></div>`,
+        );
+      });
 
     app.currentMatchKeyHandler = function (event) {
       if (event.key === "Enter" && app.pendingMatchResult) {
@@ -789,6 +752,7 @@
       controls.querySelectorAll(`[data-pointer-id="${pointerId}"]`).forEach((button) => {
         if (button.dataset.touchAxis) activeAxes.delete(button.dataset.touchAxis);
         if (button.hasAttribute("data-touch-sprint")) input.setVirtualSprint(false);
+        if (button.dataset.touchButton) input.setVirtualButton(button.dataset.touchButton, false);
         delete button.dataset.pointerId;
         button.classList.remove("is-active");
       });
@@ -823,6 +787,7 @@
         axisVector();
       }
       if (button.dataset.touchAction) input.pressVirtualAction(button.dataset.touchAction);
+      if (button.dataset.touchButton) input.setVirtualButton(button.dataset.touchButton, true);
       if (button.hasAttribute("data-touch-sprint")) input.setVirtualSprint(true);
     };
     const onPointerMove = (event) => {
@@ -897,6 +862,9 @@
     else if (app.state.screen === "match") renderMatch(app);
     else renderStart(app);
 
+    if (BUILD_STAMP && app.state.screen !== "match") {
+      app.root.insertAdjacentHTML("beforeend", `<p class="build-stamp">Build ${escapeHtml(BUILD_STAMP)}</p>`);
+    }
     bindActions(app);
   }
 

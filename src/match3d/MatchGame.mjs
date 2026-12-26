@@ -1,0 +1,138 @@
+// One match on screen: runs the engine at a fixed 120 steps a second, draws it as smoothly as the
+// display allows, and reports the result when the final whistle goes.
+import { DT, rivalBrain } from "./config.mjs";
+import { Hud } from "./hud/Hud.mjs";
+import { Input } from "./input/Input.mjs";
+import { MatchSim } from "./sim/MatchSim.mjs";
+import { HOME_KIT, RIVALS, buildHomeSquad, buildRivalSquad } from "./sim/squads.mjs";
+import { MatchView } from "./view/MatchView.mjs";
+
+const MAX_STEPS = 10; // per frame; beyond this the match slows down instead of freezing
+
+export class MatchGame {
+  /**
+   * `stage` is the element to fill. `captain` and `cards` are cards from the collection, `wins` sets how
+   * good the rival is, `tier` ("easy" | "medium" | "hard") picks which club they are. `players` is how
+   * many people are playing: 1 against the computer, 2 against each other, 0 to just watch.
+   */
+  constructor(stage, { captain, cards, wins = 0, tier = "easy", players = 1, offside = true, seed, onEnd, onQuit } = {}) {
+    this.stage = stage;
+    this.onEnd = onEnd;
+    this.onQuit = onQuit;
+    const rival = RIVALS[tier] || RIVALS.easy;
+    this.sim = new MatchSim({
+      home: { name: "Bench FC", short: "BEN", kit: HOME_KIT, squad: buildHomeSquad(cards, captain) },
+      away: { ...rival, squad: buildRivalSquad() },
+      humans: [{ team: 0 }, { team: 1 }].slice(0, players),
+      awayBrain: rivalBrain(wins),
+      offside,
+      seed: seed || (Date.now() % 2147483646) + 1,
+    });
+
+    this.canvas = document.createElement("canvas");
+    this.canvas.className = "m3d-canvas";
+    this.canvas.setAttribute("aria-label", "Football match");
+    stage.appendChild(this.canvas);
+    this.view = new MatchView(this.canvas, this.sim);
+    this.hud = new Hud(stage, this.sim, { onResume: () => this.setPaused(false), onQuit: () => this.quit() });
+    this.input = new Input({ players: Math.max(1, players), onPause: () => this.togglePause() });
+
+    this.paused = false;
+    this.ended = false;
+    this.overFor = 0;
+    this.accumulator = 0;
+    this.last = 0;
+    this.frames = new Float32Array(1200); // gaps between frames in ms, newest last, for measuring smoothness
+    this.frameCount = 0;
+    this.stepsRun = 0;
+
+    this.onResize = () => {
+      const rect = stage.getBoundingClientRect();
+      this.view.resize(Math.round(rect.width), Math.round(rect.height), window.devicePixelRatio || 1);
+    };
+    this.onVisibility = () => {
+      if (document.hidden && this.sim.phase !== "over") this.setPaused(true);
+    };
+    window.addEventListener("resize", this.onResize);
+    document.addEventListener("visibilitychange", this.onVisibility);
+    this.resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(this.onResize) : null;
+    if (this.resizeObserver) this.resizeObserver.observe(stage);
+    this.onResize();
+
+    this.tick = (now) => this.frame(now);
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  frame(now) {
+    this.raf = requestAnimationFrame(this.tick);
+    const gap = this.last ? now - this.last : 1000 / 60;
+    this.last = now;
+    this.frames[this.frameCount % this.frames.length] = gap;
+    this.frameCount += 1;
+    const dt = Math.min(0.1, gap / 1000);
+
+    const sim = this.sim;
+    if (!this.paused) {
+      this.accumulator += dt;
+      const pads = this.input.read();
+      let steps = 0;
+      while (this.accumulator >= DT && steps < MAX_STEPS) {
+        sim.step(pads);
+        if (steps === 0) this.input.consumeEdges();
+        this.accumulator -= DT;
+        steps += 1;
+      }
+      if (steps === MAX_STEPS) this.accumulator = 0;
+      this.stepsRun += steps;
+      for (const e of sim.events) this.hud.onEvent(e);
+      sim.events.length = 0;
+    }
+
+    const alpha = this.paused ? 1 : this.accumulator / DT;
+    this.view.update(alpha, this.paused ? 0 : dt);
+    this.view.render();
+    this.hud.update(dt, this.paused);
+
+    if (sim.phase === "over" && !this.ended) {
+      this.overFor += dt;
+      if (this.overFor > 2.4) {
+        this.ended = true;
+        this.input.enabled = false;
+        if (this.onEnd) this.onEnd(sim.result());
+      }
+    }
+  }
+
+  togglePause() {
+    this.setPaused(!this.paused);
+  }
+
+  setPaused(paused) {
+    if (this.ended || this.sim.phase === "over") return;
+    this.paused = paused;
+    this.last = 0;
+  }
+
+  quit() {
+    if (this.onQuit) this.onQuit();
+  }
+
+  /** How smooth the last few seconds were: frame gaps in milliseconds. */
+  perf() {
+    const n = Math.min(this.frameCount, this.frames.length);
+    const list = Array.from(this.frames.subarray(0, n)).sort((a, b) => a - b);
+    const at = (q) => (n ? list[Math.min(n - 1, Math.floor(q * n))] : 0);
+    return { frames: n, median: at(0.5), p95: at(0.95), p99: at(0.99), max: n ? list[n - 1] : 0 };
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener("resize", this.onResize);
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    if (this.resizeObserver) this.resizeObserver.disconnect();
+    this.input.destroy();
+    this.hud.destroy();
+    this.view.dispose();
+    this.canvas.remove();
+  }
+}
