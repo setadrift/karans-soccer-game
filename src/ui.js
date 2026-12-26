@@ -826,10 +826,11 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
       `;
     };
 
-    // The match broke and stopped itself. Say so, and offer the way back.
+    // The match broke and stopped itself. Say so, and offer the way back. A match that was already
+    // decided leaves the way the result screen does, so what the win brought is still announced.
     const onError = () => {
-      app.pendingMatchResult = null;
-      app.friendlyOver = true; // nothing to record: Enter goes back to the squad
+      app.pendingMatchResult = banked;
+      app.friendlyOver = !banked; // nothing to record: Enter goes back to the squad
       app.resultShownAt = performance.now();
       stage.classList.add("is-over");
       resultOverlay.classList.add("is-visible");
@@ -837,8 +838,8 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
         <div class="result-panel">
           <p class="game-label">Match stopped</p>
           <h2 class="is-words">Something went wrong</h2>
-          <p>The match could not carry on.${friendly || banked ? "" : " Nothing was lost: your coins, wins and cards are as they were."}</p>
-          <button class="primary-btn is-big" type="button" data-action="lineup">Back to squad</button>
+          <p>The match could not carry on.${friendly ? "" : banked ? " The result had already been counted, so it is safe." : " Nothing was lost: your coins, wins and cards are as they were."}</p>
+          <button class="primary-btn is-big" type="button" data-action="${banked ? "finish-match" : "lineup"}">Back to squad</button>
         </div>
       `;
     };

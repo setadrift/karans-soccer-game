@@ -82,9 +82,18 @@ export class Input {
       }
       // Paused or over: Enter and Space work the buttons on the page, and Tab moves between them.
       if (!this.live) {
-        // A key held since before the pause is still the match's. Its repeats do not press whichever
-        // button on the page has the keyboard (a held Enter would resume the match there and then).
-        if (event.repeat && this.keys.has(event.code)) event.preventDefault();
+        const held = this.codes.get(event.code);
+        if (!held || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (BUTTONS.includes(held[1])) {
+          // A button held since before the pause is still the match's. Its repeats do not press
+          // whichever button on the page has the keyboard (a held Enter would resume the match there
+          // and then). Pressed afresh it is the page's, and does nothing in the match.
+          if (event.repeat && this.keys.has(event.code)) event.preventDefault();
+        } else {
+          // A direction or sprint key pressed now and still down when play carries on counts from
+          // then: nothing more will be heard from it once the key that resumes the match is pressed.
+          this.keys.add(event.code);
+        }
         return;
       }
       if (event.code === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {

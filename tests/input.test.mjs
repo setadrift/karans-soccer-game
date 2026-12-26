@@ -100,6 +100,21 @@ test("a key let go of during a pause is not held when play carries on", () => {
   assert.deepEqual([pad.x, pad.sprint], [0, true]);
 });
 
+test("a direction or sprint key pressed during a pause and still down counts when play carries on", () => {
+  const { input, frame, down, up } = setup();
+  input.setLive(false);
+  // Getting ready before pressing the pause key again: after that key, these send nothing more.
+  assert.equal(down("KeyD").swallowed, false, "the page still gets the key while paused");
+  down("ShiftLeft");
+  down("KeyW");
+  up("KeyW"); // one that was let go of again does not count
+  down("KeyJ"); // and a button never does
+  input.setLive(true);
+  const [pad] = frame();
+  assert.deepEqual([pad.x, pad.z, pad.sprint], [1, 0, true], "running and sprinting from the first frame");
+  assert.deepEqual([pad.pass, pad.passDown], [false, false], "the button pressed during the pause does nothing");
+});
+
 test("a shot wound up through a pause goes on winding up, and is struck if the key was let go of", () => {
   const { input, frame, down, up } = setup();
   down("KeyK");
