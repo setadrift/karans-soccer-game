@@ -1,14 +1,16 @@
 // Everything you see: the scene, the light, the TV camera, the ball and the markers under players.
 import * as THREE from "three";
 import { BALL, PITCH } from "../config.mjs";
-import { clamp, clamp01, damp, lerp, smoothstep } from "../math.mjs";
+import { clamp, clamp01, damp, lerp, smooth01, smoothstep } from "../math.mjs";
 import { buildPitch } from "./Pitch.mjs";
 import { Players } from "./Players.mjs";
+import { Replay } from "./Replay.mjs";
 import { buildStadium } from "./Stadium.mjs";
 
 const SUN = new THREE.Vector3(-34, 64, -30);
 const HUMAN_COLORS = [0xffe14a, 0x59e0ff];
 const CAMERA_HEIGHT = 25;
+const INTRO = 2.8; // seconds the camera takes to settle from the opening view of the ground
 
 /** A classic black-and-white football, painted onto a small texture. */
 function ballTexture() {
@@ -138,6 +140,15 @@ export class MatchView {
     this.width = 1;
     this.height = 1;
     this.time = 0;
+    this.close = 0; // how far the camera has moved in on a goalscorer, 0 to 1
+    this.closeAt = new THREE.Vector3();
+    this.introLeft = INTRO;
+    this.cut = true;
+    this.replay = new Replay([...Object.values(this.players.parts), ...this.players.extraMeshes], this.ball);
+    this.replayLook = new THREE.Vector3();
+    this.replaySide = 1;
+    this.replayZ = 0;
+    this.replayFov = 30;
     this.placeCamera(0, true);
   }
 
@@ -167,7 +178,10 @@ export class MatchView {
     const bz = lerp(b.pz, b.z, alpha);
 
     this.players.update(sim, alpha, dt, this.time);
-    this.placeCamera(dt, false, bx, by, bz);
+    // The opening shot hurries up once the ball has been kicked off.
+    if (this.introLeft > 0) this.introLeft -= dt * (sim.phase === "play" ? 3 : 1);
+    this.placeCamera(dt, this.cut, bx, by, bz);
+    this.cut = false;
 
     // The crowd: quiet in midfield, livelier as their side gets near goal, on their feet when it scores.
     const scored = sim.phase === "goal" && sim.scorer ? sim.scorer.team : null;
@@ -200,6 +214,7 @@ export class MatchView {
     this.ballShade.position.set(bx, 0.015, bz);
     this.ballShade.scale.setScalar((0.15 + up * 0.035) * grow);
     this.ballShade.material.opacity = 0.34 * clamp(1 - up / 14, 0.25, 1);
+    this.replay.record(dt, this.time);
 
     for (let i = 0; i < this.markers.length; i += 1) {
       const marker = this.markers[i];
@@ -257,15 +272,135 @@ export class MatchView {
     const hi = Math.atan2(cy, cz - 41) - half;
     const tilt = lo <= hi ? clamp(want, lo, hi) : hi;
     const reach = (cy - 0.3) / Math.tan(tilt); // where the middle of the screen lands on the grass
-    camera.position.set(cx, cy, cz);
-    this.look.set(cx + (f.x - cx) * (reach / ground), 0.3, cz - reach);
+    let px = cx;
+    let py = cy;
+    let pz = cz;
+    let lx = cx + (f.x - cx) * (reach / ground);
+    let ly = 0.3;
+    let lz = cz - reach;
+    let fov = (half * 360) / Math.PI;
+    let shadeX = f.x;
+    let shadeZ = (f.z + cz - reach) / 2 - 2;
+
+    // A goal: move in on whoever scored while they celebrate.
+    const scorer = sim.phase === "goal" && sim.scorer ? sim.players[sim.scorer.id] : null;
+    if (snap) this.close = 0;
+    else this.close = damp(this.close, scorer ? 1 : 0, scorer ? 1.7 : 6, dt);
+    if (scorer) {
+      if (this.close < 0.02) this.closeAt.set(scorer.x, 0, scorer.z);
+      this.closeAt.x = damp(this.closeAt.x, scorer.x, 5, dt);
+      this.closeAt.z = damp(this.closeAt.z, scorer.z, 5, dt);
+    }
+    if (this.close > 0.001) {
+      const k = smooth01(this.close);
+      const a = this.closeAt;
+      const back = lerp(25, 21, steep);
+      const high = lerp(8, 12, steep);
+      const frame = Math.max(8.5, 10 / camera.aspect); // metres of height in shot round the scorer
+      px = lerp(px, a.x * 0.95, k);
+      py = lerp(py, high, k);
+      pz = lerp(pz, a.z + back, k);
+      lx = lerp(lx, a.x, k);
+      ly = lerp(ly, 1, k);
+      lz = lerp(lz, a.z, k);
+      fov = lerp(fov, (Math.atan(frame / (2 * Math.hypot(high, back))) * 360) / Math.PI, k);
+      shadeX = lerp(shadeX, a.x, k);
+      shadeZ = lerp(shadeZ, a.z, k);
+    }
+
+    // The first seconds of the match: start with a look round the ground, then settle.
+    if (this.introLeft > 0) {
+      const k = smooth01(this.introLeft / INTRO);
+      px = lerp(px, -34, k);
+      py = lerp(py, 29, k);
+      pz = lerp(pz, 60, k);
+      lx = lerp(lx, 5, k);
+      ly = lerp(ly, 3, k);
+      lz = lerp(lz, -14, k);
+      fov = lerp(fov, 54, k);
+      shadeX = lerp(shadeX, 0, k);
+      shadeZ = lerp(shadeZ, 0, k);
+    }
+
+    camera.position.set(px, py, pz);
+    this.look.set(lx, ly, lz);
     camera.lookAt(this.look);
-    camera.fov = (half * 360) / Math.PI;
+    camera.fov = fov;
     camera.updateProjectionMatrix();
 
     // The shadow follows the action so its detail is spent where the camera is looking.
-    this.sun.target.position.set(f.x, 0, (f.z + cz - reach) / 2 - 2);
+    this.sun.target.position.set(shadeX, 0, shadeZ);
     this.sun.position.copy(this.sun.target.position).add(SUN);
+  }
+
+  /** A goal has just gone in: keep the last few seconds so they can be shown again. */
+  catchReplay() {
+    this.replay.catch(this.time);
+  }
+
+  /** Begin showing the goal again from behind the net. False if there is nothing kept to show. */
+  startReplay() {
+    const sim = this.sim;
+    if (!sim.scorer || !this.replay.start()) return false;
+    const from = this.replay.ballAtStart(this.replayLook);
+    this.replaySide = sim.teams[sim.scorer.team].dir;
+    this.replayZ = (from.z >= 0 ? -1 : 1) * 8.5; // across the goal from where the move began
+    for (const marker of this.markers) marker.ring.visible = marker.arrow.visible = false;
+    this.aim.visible = false;
+    this.updateReplay(0);
+    return true;
+  }
+
+  /** Move the replay on. False once it has finished. */
+  updateReplay(dt) {
+    this.time += dt;
+    if (!this.replay.advance(dt) && dt > 0) return false;
+    const ball = this.ball;
+    const bx = ball.position.x;
+    const by = ball.position.y - (ball.scale.x - 1) * BALL.r; // the height it was really at
+    const bz = ball.position.z;
+    const side = this.replaySide;
+    const look = this.replayLook;
+    // Keep both the ball and the goal mouth in the picture.
+    const k = dt > 0 ? 1 - Math.exp(-5 * dt) : 1;
+    look.x += (bx * 0.72 + side * PITCH.halfL * 0.28 - look.x) * k;
+    look.y += (0.9 + by * 0.45 - look.y) * k;
+    look.z += (bz * 0.8 - look.z) * k;
+    const camera = this.camera;
+    camera.position.set(side * (PITCH.halfL + 9.4), 6.4, this.replayZ);
+    camera.lookAt(look);
+    // A long lens while the ball is far away, wider as it arrives, so the move fills the picture throughout.
+    const far = camera.position.distanceTo(look);
+    const tall = lerp(13, 7.2, smooth01(this.replay.progress())) / Math.min(1, 0.55 + camera.aspect * 0.45);
+    const fov = clamp((Math.atan(tall / (2 * far)) * 360) / Math.PI, 9, 42);
+    this.replayFov = dt > 0 ? damp(this.replayFov, fov, 4, dt) : fov;
+    camera.fov = this.replayFov;
+    camera.updateProjectionMatrix();
+
+    // The ball was sized for the TV camera when it was recorded; size it for this one.
+    const away = camera.position.distanceTo(ball.position);
+    const pixels = (2 * BALL.r * this.height) / (2 * Math.tan((camera.fov * Math.PI) / 360) * away);
+    const grow = clamp(6.5 / Math.max(0.5, pixels), 1, 2.2);
+    ball.scale.setScalar(grow);
+    ball.position.y = by + (grow - 1) * BALL.r;
+    const up = Math.max(0, by - BALL.r);
+    this.ballShade.position.set(bx, 0.015, bz);
+    this.ballShade.scale.setScalar((0.15 + up * 0.035) * grow);
+    this.ballShade.material.opacity = 0.34 * clamp(1 - up / 14, 0.25, 1);
+    this.sun.target.position.set(look.x, 0, look.z);
+    this.sun.position.copy(this.sun.target.position).add(SUN);
+
+    // The fans who scored settle from a roar to a buzz while it is shown again.
+    const scored = this.sim.scorer ? this.sim.scorer.team : -1;
+    for (let t = 0; t < 2; t += 1) this.cheer[t] = damp(this.cheer[t], t === scored ? 0.42 : 0.08, 0.9, dt);
+    this.stadium.update(this.time, this.cheer[0], this.cheer[1]);
+    return true;
+  }
+
+  /** Go back to the live match with a clean cut. */
+  endReplay() {
+    this.replay.release();
+    this.cut = true;
   }
 
   render() {

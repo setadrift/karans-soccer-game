@@ -1,5 +1,6 @@
 // One match on screen: runs the engine at a fixed 120 steps a second, draws it as smoothly as the
 // display allows, and reports the result when the final whistle goes.
+import { Sound } from "./audio/Sound.mjs";
 import { DT, rivalBrain } from "./config.mjs";
 import { Hud } from "./hud/Hud.mjs";
 import { Input } from "./input/Input.mjs";
@@ -45,8 +46,16 @@ export class MatchGame {
     this.canvas.setAttribute("aria-label", "Football match");
     stage.appendChild(this.canvas);
     this.view = new MatchView(this.canvas, this.sim);
-    this.hud = new Hud(stage, this.sim, { onResume: () => this.setPaused(false), onQuit: () => this.quit() });
-    this.input = new Input({ players: Math.max(1, players), onPause: () => this.togglePause() });
+    this.sound = new Sound();
+    const toggleSound = () => this.hud.setMuted(this.sound.toggleMuted());
+    this.hud = new Hud(stage, this.sim, {
+      onResume: () => this.setPaused(false),
+      onQuit: () => this.quit(),
+      onSound: toggleSound,
+      muted: this.sound.muted,
+    });
+    this.input = new Input({ players: Math.max(1, players), onPause: () => this.togglePause(), onMute: toggleSound });
+    this.replaying = false;
 
     this.paused = false;
     this.ended = false;
@@ -64,6 +73,10 @@ export class MatchGame {
     this.onVisibility = () => {
       if (document.hidden && this.sim.phase !== "over") this.setPaused(true);
     };
+    // Browsers hold sound back until the person has pressed or clicked something.
+    this.onGesture = () => this.sound.resume();
+    window.addEventListener("keydown", this.onGesture);
+    window.addEventListener("pointerdown", this.onGesture);
     window.addEventListener("resize", this.onResize);
     document.addEventListener("visibilitychange", this.onVisibility);
     this.resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(this.onResize) : null;
@@ -83,19 +96,39 @@ export class MatchGame {
     const dt = Math.min(0.1, gap / 1000);
 
     const sim = this.sim;
+    if (this.replaying) {
+      this.showReplay(dt);
+      return;
+    }
     if (!this.paused) {
       this.accumulator += dt;
       const pads = this.input.read();
       let steps = 0;
-      while (this.accumulator >= DT && steps < MAX_STEPS) {
+      let celebrated = false;
+      while (this.accumulator >= DT && steps < MAX_STEPS && !celebrated) {
+        const before = sim.phase;
         sim.step(pads);
         if (steps === 0) this.input.consumeEdges();
         this.accumulator -= DT;
         steps += 1;
+        celebrated = before === "goal" && sim.phase !== "goal";
       }
       if (steps === MAX_STEPS) this.accumulator = 0;
       this.stepsRun += steps;
-      for (const e of sim.events) this.hud.onEvent(e);
+      // The celebration is over: show the goal again before play restarts. Whatever the engine reported
+      // in that last step (the kick-off being set up, or the final whistle) waits until it has been shown.
+      if (celebrated && this.view.startReplay()) {
+        this.replaying = true;
+        this.hud.setReplay(true);
+        this.view.render();
+        this.hud.update(dt, false);
+        return;
+      }
+      for (const e of sim.events) {
+        this.hud.onEvent(e);
+        this.sound.onEvent(e);
+        if (e.type === "goal") this.view.catchReplay();
+      }
       sim.events.length = 0;
     }
 
@@ -103,6 +136,7 @@ export class MatchGame {
     this.view.update(alpha, this.paused ? 0 : dt);
     this.view.render();
     this.hud.update(dt, this.paused);
+    this.sound.update(dt, this.view.cheer[0], this.view.cheer[1]);
 
     if (sim.phase === "over" && !this.ended) {
       this.overFor += dt;
@@ -114,6 +148,25 @@ export class MatchGame {
     }
   }
 
+  /** One frame of a goal being shown again. Any action button skips it. */
+  showReplay(dt) {
+    if (!this.paused) {
+      const pads = this.input.read();
+      const skip = pads.some((pad) => pad.passDown || pad.shootDown || pad.lobDown || pad.throughDown);
+      this.input.consumeEdges();
+      if (skip || !this.view.updateReplay(dt)) {
+        this.view.endReplay();
+        this.replaying = false;
+        this.hud.setReplay(false);
+        this.accumulator = 0;
+        return;
+      }
+      this.sound.update(dt, this.view.cheer[0], this.view.cheer[1]);
+    }
+    this.view.render();
+    this.hud.update(dt, this.paused);
+  }
+
   togglePause() {
     this.setPaused(!this.paused);
   }
@@ -122,6 +175,7 @@ export class MatchGame {
     if (this.ended || this.sim.phase === "over") return;
     this.paused = paused;
     this.last = 0;
+    this.sound.setPaused(paused);
   }
 
   quit() {
@@ -138,10 +192,13 @@ export class MatchGame {
 
   destroy() {
     cancelAnimationFrame(this.raf);
+    window.removeEventListener("keydown", this.onGesture);
+    window.removeEventListener("pointerdown", this.onGesture);
     window.removeEventListener("resize", this.onResize);
     document.removeEventListener("visibilitychange", this.onVisibility);
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.input.destroy();
+    this.sound.destroy();
     this.hud.destroy();
     this.view.dispose();
     this.canvas.remove();

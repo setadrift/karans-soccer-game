@@ -14,7 +14,7 @@ const HINTS = {
 };
 
 export class Hud {
-  constructor(root, sim, { onResume, onQuit } = {}) {
+  constructor(root, sim, { onResume, onQuit, onSound, muted = false } = {}) {
     this.sim = sim;
     this.el = document.createElement("div");
     this.el.className = "m3d-hud";
@@ -27,6 +27,7 @@ export class Hud {
         <span class="m3d-clock" data-clock>0:00</span>
       </div>
       <div class="m3d-banner" data-banner hidden><strong></strong><span></span></div>
+      <div class="m3d-replay" data-replay hidden><b>REPLAY</b><span>Press <kbd>J</kbd> to skip</span></div>
       <div class="m3d-player" data-player>
         <div class="m3d-face" data-face></div>
         <div class="m3d-player-text">
@@ -47,6 +48,7 @@ export class Hud {
             <span><kbd>L</kbd> lob or cross / slide</span><span><kbd>I</kbd> through ball / keeper out</span>
           </div>
           <button class="primary-btn" type="button" data-resume>Resume</button>
+          <button class="secondary-btn" type="button" data-sound></button>
           <button class="secondary-btn" type="button" data-quit>Quit match</button>
         </div>
       </div>`;
@@ -64,8 +66,12 @@ export class Hud {
     this.radar = q("radar");
     this.hints = q("hints");
     this.pause = q("pause");
+    this.replayTag = q("replay");
+    this.soundButton = q("sound");
     q("resume").addEventListener("click", () => onResume && onResume());
     q("quit").addEventListener("click", () => onQuit && onQuit());
+    this.soundButton.addEventListener("click", () => onSound && onSound());
+    this.setMuted(muted);
     this.bannerLeft = 0;
     this.shown = { score: "", clock: "", id: -2, hints: "", power: false };
     this.frame = 0;
@@ -78,6 +84,17 @@ export class Hud {
     this.banner.firstElementChild.textContent = title;
     this.banner.lastElementChild.textContent = detail;
     this.bannerLeft = seconds;
+  }
+
+  /** Show whether sound is on, on the pause screen's button. */
+  setMuted(muted) {
+    this.soundButton.textContent = muted ? "Sound: off (M)" : "Sound: on (M)";
+  }
+
+  /** While a goal is being shown again, everything about controlling a player is put away. */
+  setReplay(on) {
+    this.replayTag.hidden = !on;
+    this.el.classList.toggle("replaying", on);
   }
 
   /** React to something the engine reported. */

@@ -34,10 +34,11 @@ const newPad = () => ({
 });
 
 export class Input {
-  /** `players` is how many people are playing here: 1 or 2. `onPause` is called for Escape, P or Start. */
-  constructor({ players = 1, onPause = null, target = window } = {}) {
+  /** `players` is how many people are playing here: 1 or 2. `onPause` is called for Escape, P or Start, `onMute` for M. */
+  constructor({ players = 1, onPause = null, onMute = null, target = window } = {}) {
     this.target = target;
     this.onPause = onPause;
+    this.onMute = onMute;
     this.layouts = players > 1 ? SHARED : [SOLO];
     this.pads = this.layouts.map(newPad);
     this.keys = new Set();
@@ -55,6 +56,10 @@ export class Input {
       if (event.code === "Escape" || event.code === "KeyP") {
         if (!event.repeat && this.onPause) this.onPause();
         event.preventDefault();
+        return;
+      }
+      if (event.code === "KeyM" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (!event.repeat && this.onMute) this.onMute();
         return;
       }
       const hit = this.codes.get(event.code);
