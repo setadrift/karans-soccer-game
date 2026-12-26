@@ -13,8 +13,11 @@ const readMuted = () => {
 };
 
 export class Sound {
-  /** `silent` makes one that never plays anything, for a match shown behind the menus. */
-  constructor({ silent = false } = {}) {
+  /**
+   * `silent` makes one that never plays anything, for a match shown behind the menus. `context` is an
+   * AudioContext that is already open (see MatchGame); without one it opens its own.
+   */
+  constructor({ silent = false, context = null } = {}) {
     this.muted = readMuted();
     this.ctx = null;
     this.cheer = 0.08;
@@ -22,10 +25,14 @@ export class Sound {
     this.swellFade = 1;
     this.nextChant = 14;
     this.lastHit = 0;
-    const AC = !silent && typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
-    if (!AC) return;
+    if (silent) {
+      if (context) context.close().catch(() => {});
+      return;
+    }
+    const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
+    if (!context && !AC) return;
     try {
-      this.ctx = new AC({ latencyHint: "interactive" });
+      this.ctx = context || new AC({ latencyHint: "interactive" });
     } catch {
       return;
     }

@@ -12,11 +12,17 @@ import { MatchView } from "./view/MatchView.mjs";
 const MAX_STEPS = 10; // per frame; beyond this the match slows down instead of freezing
 
 // What the last match learned about this machine, so the next one does not have to find out again.
-const learned = { ratio: 0, pointless: false };
+// `ratio` is the pixel ratio the last match settled on (0: full sharpness). `skip` counts the matches
+// that will not try softening, after one where it made no difference at all.
+const learned = { ratio: 0, skip: 0 };
 
 // Stand-ins for a match shown behind the menus, which nobody plays, hears or needs a display for.
 const NO_HUD = { onEvent() {}, update() {}, setReplay() {}, setMuted() {}, destroy() {} };
-const NO_INPUT = { enabled: false, read: () => [], consumeEdges() {}, destroy() {} };
+const NO_INPUT = { enabled: false, read: () => [], consumeEdges() {}, setLive() {}, destroy() {} };
+
+// What a browser counts as the person doing something, which is when it lets sound start. A touch
+// counts when the finger lifts, not when it lands.
+const GESTURES = ["keydown", "pointerdown", "pointerup", "touchend"];
 
 export class MatchGame {
   /**
@@ -25,13 +31,24 @@ export class MatchGame {
    * many people are playing: 1 against the computer, 2 against each other, 0 to just watch.
    * `friendly` makes the two sides equal, for two people. `attract` is a match to watch behind the menus:
    * no display, no sound, no controls.
+   *
+   * `audio` is an AudioContext opened inside the click that started the match, if there is one: some
+   * browsers only let sound start from inside a press or a click, and by the time this runs that moment
+   * has passed.
+   *
+   * `onError(error)` is called if the match breaks and has to stop.
+   *
+   * `onDecided(result)` is called the moment the result is settled: the final whistle, or the goal that
+   * wins next-goal-wins. `onEnd(result)` follows a little later, when it is time to show the result.
    */
   constructor(stage, {
     captain, cards, wins = 0, tier = "easy", players = 1, offside = true, friendly = false, attract = false, seed,
-    onEnd, onQuit, onContinue,
+    onEnd, onDecided, onQuit, onContinue, onError, audio,
   } = {}) {
     this.stage = stage;
     this.onEnd = onEnd;
+    this.onDecided = onDecided;
+    this.onError = onError;
     this.onQuit = onQuit;
     this.onContinue = onContinue;
     this.attract = attract;
@@ -62,12 +79,21 @@ export class MatchGame {
     this.canvas.setAttribute("aria-label", "Football match");
     stage.appendChild(this.canvas);
     this.view = new MatchView(this.canvas, this.sim);
-    if (attract) this.view.maxPixelRatio = 1.25;
-    // Start one step sharper than the last match ended on, in case that was a passing slowdown.
-    if (learned.ratio) this.view.maxPixelRatio = Math.min(this.view.maxPixelRatio, learned.ratio / 0.8);
+    // Start one step sharper than the last match ended on, in case that was a passing slowdown. If this
+    // match copes, the next starts a step sharper again, until the picture is back to full sharpness.
+    this.startedSoft = false;
+    if (learned.ratio) {
+      const sharper = learned.ratio / 0.8;
+      this.startedSoft = sharper < this.view.maxPixelRatio;
+      if (this.startedSoft) this.view.maxPixelRatio = sharper;
+      // The match behind the menus only looks on: it is the real matches that learn about the machine.
+      if (!attract) learned.ratio = this.startedSoft ? sharper : 0;
+    }
+    if (attract) this.view.maxPixelRatio = Math.min(this.view.maxPixelRatio, 1.25);
     this.governor = null;
-    this.adaptive = !learned.pointless;
-    this.sound = new Sound({ silent: attract });
+    this.adaptive = attract || learned.skip <= 0;
+    if (!attract && learned.skip > 0) learned.skip -= 1;
+    this.sound = new Sound({ silent: attract, context: audio });
     const toggleSound = () => this.hud.setMuted(this.sound.toggleMuted());
     this.input = attract ? NO_INPUT : new Input({ players: Math.max(1, players), onPause: () => this.togglePause(), onMute: toggleSound });
     this.hud = attract
@@ -83,6 +109,8 @@ export class MatchGame {
     this.replaying = false;
 
     this.paused = false;
+    this.decided = false;
+    this.failed = false;
     this.ended = false;
     this.overFor = 0;
     this.accumulator = 0;
@@ -96,14 +124,27 @@ export class MatchGame {
       this.view.resize(Math.round(rect.width), Math.round(rect.height), window.devicePixelRatio || 1);
     };
     this.onVisibility = () => {
-      if (document.hidden && this.sim.phase !== "over") this.setPaused(true);
-      else if (!document.hidden && this.attract) this.setPaused(false); // nobody is there to press Resume
+      if (this.failed) return; // stopped for good, and silent
+      const over = this.ended || this.sim.phase === "over";
+      if (document.hidden) {
+        // Once the match is over there is nothing to pause, but the crowd must not play on from a tab
+        // nobody is looking at.
+        if (over) this.sound.setPaused(true);
+        else this.setPaused(true);
+      } else if (over) this.sound.setPaused(false);
+      else if (this.attract) this.setPaused(false); // nobody is there to press Resume
+    };
+    // The keyboard has gone somewhere else (another window, the browser's own toolbar), or the graphics
+    // card has dropped the picture (it comes back by itself): nobody can play, so the match waits.
+    this.onAway = () => {
+      if (!this.attract) this.setPaused(true);
     };
     // Browsers hold sound back until the person has pressed or clicked something.
     this.onGesture = () => this.sound.resume();
-    window.addEventListener("keydown", this.onGesture);
-    window.addEventListener("pointerdown", this.onGesture);
+    for (const type of GESTURES) window.addEventListener(type, this.onGesture);
     window.addEventListener("resize", this.onResize);
+    window.addEventListener("blur", this.onAway);
+    this.canvas.addEventListener("webglcontextlost", this.onAway);
     document.addEventListener("visibilitychange", this.onVisibility);
     this.resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(this.onResize) : null;
     if (this.resizeObserver) this.resizeObserver.observe(stage);
@@ -115,6 +156,27 @@ export class MatchGame {
 
   frame(now) {
     this.raf = requestAnimationFrame(this.tick);
+    try {
+      this.advance(now);
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  /** Something in the match broke. Stop and say so: a frozen picture with no way out helps nobody. */
+  fail(error) {
+    if (this.failed) return;
+    this.failed = true;
+    this.ended = true;
+    cancelAnimationFrame(this.raf);
+    this.input.enabled = false;
+    this.input.setLive(false);
+    this.sound.setPaused(true);
+    console.error("The match stopped because of an error.", error);
+    if (this.onError) this.onError(error);
+  }
+
+  advance(now) {
     const gap = this.last ? now - this.last : 1000 / 60;
     this.last = now;
     this.frames[this.frameCount % this.frames.length] = gap;
@@ -143,6 +205,13 @@ export class MatchGame {
       }
       if (steps === MAX_STEPS) this.accumulator = 0;
       this.stepsRun += steps;
+      // The moment the result is settled (the final whistle, or the goal that wins next-goal-wins) it
+      // is handed over to be kept. Nothing after that can lose it: not the celebration and the replay,
+      // not the page being closed.
+      if (!this.decided && (sim.phase === "over" || (sim.half === 3 && sim.phase === "goal"))) {
+        this.decided = true;
+        if (this.onDecided) this.onDecided(sim.result());
+      }
       // The celebration is over: show the goal again before play restarts. Whatever the engine reported
       // in that last step (the kick-off being set up, or the final whistle) waits until it has been shown.
       if (celebrated && this.view.startReplay()) {
@@ -171,6 +240,7 @@ export class MatchGame {
       if (this.overFor > 2.4) {
         this.ended = true;
         this.input.enabled = false;
+        this.input.setLive(false); // the keyboard now belongs to the result screen
         if (this.onEnd) this.onEnd(sim.result());
       }
     }
@@ -206,9 +276,16 @@ export class MatchGame {
     const ratio = this.governor.feed(gap);
     if (ratio === null) return;
     this.view.maxPixelRatio = ratio;
-    learned.ratio = this.governor.helped ? ratio : 0;
-    learned.pointless = !this.governor.helped;
     this.onResize();
+    // The match behind the menus looks after its own picture: only real matches learn about the machine.
+    if (this.attract) return;
+    if (this.governor.helped || this.startedSoft) learned.ratio = ratio;
+    else {
+      // From full sharpness, softening made no difference at all (a 30 Hz screen, say). The next few
+      // matches do not go through that again; after them it is worth another look.
+      learned.ratio = 0;
+      learned.skip = 3;
+    }
   }
 
   /**
@@ -241,6 +318,9 @@ export class MatchGame {
     this.paused = paused;
     this.last = 0;
     this.sound.setPaused(paused);
+    // While paused the keyboard belongs to the pause panel, and nothing pressed then waits for the match.
+    this.input.setLive(!paused);
+    this.stage.classList.toggle("is-paused", paused);
   }
 
   quit() {
@@ -257,10 +337,12 @@ export class MatchGame {
 
   destroy() {
     cancelAnimationFrame(this.raf);
-    window.removeEventListener("keydown", this.onGesture);
-    window.removeEventListener("pointerdown", this.onGesture);
+    for (const type of GESTURES) window.removeEventListener(type, this.onGesture);
     window.removeEventListener("resize", this.onResize);
+    window.removeEventListener("blur", this.onAway);
+    this.canvas.removeEventListener("webglcontextlost", this.onAway);
     document.removeEventListener("visibilitychange", this.onVisibility);
+    this.stage.classList.remove("is-paused");
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.input.destroy();
     this.sound.destroy();

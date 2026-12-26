@@ -24,11 +24,15 @@ Then open http://127.0.0.1:8020.
 | Lob or cross / slide tackle | L | H | ; |
 | Through ball / bring the keeper out | I | T | O |
 
-Esc pauses. M turns the sound on and off. Controllers and touch screens work too.
+Esc pauses, and so does clicking away to another window. M turns the sound on and off. Controllers
+and touch screens work too.
 
 A match is two halves. If it is level at full time, the next goal wins: there are two and a half
 minutes to find it, and if nobody does the match is a draw. A win pays 125 coins, a draw 40 and a
 loss 10. A two-player friendly changes nothing in your save.
+
+Two yellow cards are a red. A side needs seven players to carry on, so the fifth red card for one
+side ends the match there and gives it to the other side, whatever the score.
 
 ## Check it
 

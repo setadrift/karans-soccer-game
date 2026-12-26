@@ -745,6 +745,15 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
     const stage = app.root.querySelector("#match-stage");
     const resultOverlay = app.root.querySelector("#match-result");
 
+    // A career match is banked once, the moment it is decided: at the final whistle, or at the goal that
+    // wins next-goal-wins. Closing the page during the celebration or on the result screen loses nothing.
+    let banked = false;
+    const bank = (result) => {
+      if (banked || friendly) return;
+      banked = true;
+      app.recordMatch(result);
+    };
+
     const onEnd = (result) => {
       const { home, away } = result.stats;
       const share = Math.round(home.possessionShare * 100);
@@ -755,12 +764,13 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
             `<li class="${goal.team === 0 ? "for" : "against"}">${escapeHtml(goal.name)}${goal.own ? " (own goal)" : ""} <span>${minute(goal)}</span></li>`,
         )
         .join("");
-      // A friendly changes nothing in the save, so it is never recorded. A career match is banked now,
-      // at the whistle, so closing the page on this screen loses nothing.
+      // A friendly changes nothing in the save. A career match was banked the moment it was decided
+      // (see `bank`); this is the same match, so it is marked as already counted.
+      bank(result);
+      result.recorded = true;
       app.pendingMatchResult = friendly ? null : result;
       app.friendlyOver = friendly;
       app.resultShownAt = performance.now();
-      if (!friendly) app.recordMatch(result);
       stage.classList.add("is-over");
       const heading = friendly
         ? result.drawn
@@ -778,6 +788,14 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
           : result.won
             ? "You earned 125 coins."
             : "You earned 10 coins.";
+      // Five red cards for one side: fewer than seven players, and the match cannot go on.
+      const abandoned = result.abandoned >= 0
+        ? friendly
+          ? `Abandoned: Player ${result.abandoned + 1} had five players sent off, and a side needs seven to carry on.`
+          : result.abandoned === 0
+            ? "Abandoned: five of your players were sent off, and a side needs seven to carry on. The match goes to the other side."
+            : `Abandoned: ${escapeHtml(result.teams[1])} had five players sent off, so the match is yours.`
+        : "";
       const party = friendly ? !result.drawn : result.won;
       resultOverlay.classList.add("is-visible");
       resultOverlay.innerHTML = `
@@ -786,6 +804,7 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
           <p class="game-label">${heading}</p>
           <h2>${result.playerScore} - ${result.aiScore}</h2>
           <p class="result-teams">${escapeHtml(result.teams[0])} v ${escapeHtml(result.teams[1])}</p>
+          ${abandoned ? `<p class="result-note">${abandoned}</p>` : ""}
           ${goals ? `<ul class="result-goals ${friendly ? "is-friendly" : ""}" aria-label="Goals">${goals}</ul>` : ""}
           <div class="match-stat-grid" aria-label="Match stats">
             <span>Shots <strong>${home.shots} - ${away.shots}</strong></span>
@@ -801,6 +820,23 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
       `;
     };
 
+    // The match broke and stopped itself. Say so, and offer the way back.
+    const onError = () => {
+      app.pendingMatchResult = null;
+      app.friendlyOver = true; // nothing to record: Enter goes back to the squad
+      app.resultShownAt = performance.now();
+      stage.classList.add("is-over");
+      resultOverlay.classList.add("is-visible");
+      resultOverlay.innerHTML = `
+        <div class="result-panel">
+          <p class="game-label">Match stopped</p>
+          <h2 class="is-words">Something went wrong</h2>
+          <p>The match could not carry on.${friendly || banked ? "" : " Nothing was lost: your coins, wins and cards are as they were."}</p>
+          <button class="primary-btn is-big" type="button" data-action="lineup">Back to squad</button>
+        </div>
+      `;
+    };
+
     // Enter (or A on a controller) leaves the result screen. Enter is also a shoot key in a two-player
     // match, so a press in the first second, while people are still mashing buttons, is ignored.
     const leaveResult = () => {
@@ -811,10 +847,28 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
       return true;
     };
 
+    // Some browsers only let sound start from inside a press or a click. This runs inside the one that
+    // started the match; by the time the match itself has loaded, that moment has passed.
+    let audio = null;
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (AudioContextClass) audio = new AudioContextClass({ latencyHint: "interactive" });
+    } catch (error) {
+      audio = null;
+    }
+    const dropAudio = () => {
+      if (audio) audio.close().catch(() => {});
+      audio = null;
+    };
+
     import("./match3d/MatchGame.mjs")
       .then(({ MatchGame }) => {
-        if (!app.root.contains(stage)) return;
+        if (!app.root.contains(stage)) {
+          dropAudio();
+          return;
+        }
         app.currentGame = new MatchGame(stage, {
+          audio,
           captain: selectedPlayer,
           cards: data().allPlayers.filter((player) => app.isUnlocked(player.id)),
           wins: app.state.wins,
@@ -823,17 +877,21 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
           friendly,
           offside: app.state.offside !== false,
           onEnd,
+          onError,
+          onDecided: bank,
           onQuit: () => app.setScreen("lineup"),
           onContinue: leaveResult,
         });
+        audio = null; // the match owns it now, and closes it when it is taken down
         window.__game = app.currentGame;
         bindTouchControls(app);
       })
       .catch((error) => {
+        dropAudio();
         console.error("The match could not start.", error);
         stage.insertAdjacentHTML(
           "beforeend",
-          `<div class="match-result is-visible"><div class="result-panel"><h2>The match could not start</h2><p>${escapeHtml(error && error.message ? error.message : error)}</p><button class="primary-btn" type="button" data-action="lineup">Back to squad</button></div></div>`,
+          `<div class="match-result is-visible"><div class="result-panel"><h2 class="is-words">The match could not start</h2><p>${escapeHtml(error && error.message ? error.message : error)}</p><button class="primary-btn" type="button" data-action="lineup">Back to squad</button></div></div>`,
         );
       });
 
@@ -851,13 +909,7 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
 
     const stick = controls.querySelector("[data-touch-stick]");
     const stickKnob = controls.querySelector(".touch-stick-knob");
-    const activeAxes = new Set();
     let stickPointerId = null;
-    const axisVector = () => {
-      const x = (activeAxes.has("right") ? 1 : 0) - (activeAxes.has("left") ? 1 : 0);
-      const y = (activeAxes.has("down") ? 1 : 0) - (activeAxes.has("up") ? 1 : 0);
-      input.setVirtualAxis(x, y);
-    };
     const setStickAxis = (event) => {
       const rect = stick.getBoundingClientRect();
       const radius = Math.max(1, Math.min(rect.width, rect.height) / 2);
@@ -882,14 +934,13 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
     };
     const releasePointer = (pointerId) => {
       if (stickPointerId === pointerId) resetStick();
+      // Only what this finger was on lets go: the other thumb's stick or button is left as it is.
       controls.querySelectorAll(`[data-pointer-id="${pointerId}"]`).forEach((button) => {
-        if (button.dataset.touchAxis) activeAxes.delete(button.dataset.touchAxis);
         if (button.hasAttribute("data-touch-sprint")) input.setVirtualSprint(false);
         if (button.dataset.touchButton) input.setVirtualButton(button.dataset.touchButton, false);
         delete button.dataset.pointerId;
         button.classList.remove("is-active");
       });
-      axisVector();
     };
     const onPointerDown = (event) => {
       if (event.target.closest("[data-touch-stick]")) {
@@ -915,11 +966,6 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
       } catch (error) {
         // Synthetic pointer events used in tests may not have an active pointer capture target.
       }
-      if (button.dataset.touchAxis) {
-        activeAxes.add(button.dataset.touchAxis);
-        axisVector();
-      }
-      if (button.dataset.touchAction) input.pressVirtualAction(button.dataset.touchAction);
       if (button.dataset.touchButton) input.setVirtualButton(button.dataset.touchButton, true);
       if (button.hasAttribute("data-touch-sprint")) input.setVirtualSprint(true);
     };

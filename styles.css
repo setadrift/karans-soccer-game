@@ -1501,6 +1501,19 @@ dialog.sheet h3 {
   font-weight: 600;
 }
 
+/* Why a match ended the way it did, when the score alone does not say (an abandoned match). */
+.result-panel .result-note {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* A heading made of words, not a score. */
+.result-panel h2.is-words {
+  margin: 8px 0 12px;
+  font-size: 28px;
+  line-height: 1.15;
+}
+
 .result-goals {
   display: flex;
   flex-wrap: wrap;
@@ -1682,6 +1695,11 @@ dialog.sheet h3 {
 .m3d-screen .touch-controls {
   z-index: 4;
   display: none;
+}
+
+/* Paused: the touch buttons would sit on top of the pause panel, and there is nothing for them to do. */
+.m3d-stage.is-paused .touch-controls {
+  visibility: hidden;
 }
 
 /* Full time: the result has the floor, so the controls and their hints step back. */

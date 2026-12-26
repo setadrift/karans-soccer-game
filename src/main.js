@@ -18,6 +18,18 @@
     };
   }
 
+  /**
+   * Packs tied to one draft are opened before the others. Otherwise a draft pack bought earlier could
+   * take the last card of that draft, and the pack sold for that card would hold something else.
+   */
+  function orderPacks(queue) {
+    const fixed = (id) => window.GAME_DATA.getPackTypeById(id).kind === "fixed-draft";
+    return [...queue.filter(fixed), ...queue.filter((id) => !fixed(id))];
+  }
+
+  // The save as this page last read or wrote it, to notice when another tab or window has saved since.
+  let lastRaw = null;
+
   function loadState() {
     const initial = createInitialState();
     // A whole number that is not negative, whatever the save holds.
@@ -26,6 +38,7 @@
     try {
       // Reading storage can itself fail (private windows, blocked storage): then play without a save.
       const raw = localStorage.getItem(SAVE_KEY);
+      lastRaw = raw;
       if (!raw) {
         return initial;
       }
@@ -59,7 +72,7 @@
         ? saved.packQueue
         : Array.from({ length: Math.max(0, Number(saved.packs) || 0) }, () => "target-draft");
       const validPackIds = new Set(window.GAME_DATA.packTypes.map((packType) => packType.id));
-      const packQueue = savedPackQueue.filter((id) => validPackIds.has(id));
+      const packQueue = orderPacks(savedPackQueue.filter((id) => validPackIds.has(id)));
 
       return {
         ...initial,
@@ -102,14 +115,41 @@
         lastPackResult: null,
       };
       try {
-        localStorage.setItem(SAVE_KEY, JSON.stringify(saveState));
+        const raw = JSON.stringify(saveState);
+        localStorage.setItem(SAVE_KEY, raw);
+        lastRaw = raw;
       } catch (error) {
         // Storage is full or switched off: the game carries on, it just cannot remember this.
         console.warn("Could not save progress.", error);
       }
     },
 
+    /**
+     * The game is open in another tab or window and that one has saved since this one last did: take
+     * its progress. Without this the older page would write its own numbers over the newer ones at
+     * its next click. Every action below that changes something starts with this, so it never
+     * depends on the browser having told this page about the other one's save.
+     */
+    syncFromStorage(redraw = true) {
+      let raw;
+      try {
+        raw = localStorage.getItem(SAVE_KEY);
+      } catch (error) {
+        return;
+      }
+      if (raw === lastRaw) {
+        return;
+      }
+      const { screen } = this.state;
+      this.state = { ...loadState(), screen };
+      // A match in progress carries on; its result is added to the newer numbers when it ends.
+      if (redraw && screen !== "match") {
+        this.render();
+      }
+    },
+
     setScreen(screen) {
+      this.syncFromStorage(false);
       this.state.screen = screen;
       if (screen !== "pack") {
         this.state.lastPackResult = null;
@@ -173,10 +213,15 @@
       if (!this.isCollectionComplete()) {
         return `Keep winning and opening packs until all ${window.GAME_DATA.legendCards.length} legends are yours.`;
       }
+      const specials = window.GAME_DATA.specialCards.filter((card) => !this.isSpecialUnlocked(card.id)).length;
+      if (specials > 0) {
+        return `Every legend is yours. ${specials === 1 ? "One special card is" : `${specials} special cards are`} still to find.`;
+      }
       return "You have done it all. Play on for fun.";
     },
 
     selectDraft(draftName) {
+      this.syncFromStorage(false);
       if (!window.GAME_DATA.drafts.some((draft) => draft.name === draftName)) {
         return;
       }
@@ -191,12 +236,14 @@
     },
 
     toggleOffside() {
+      this.syncFromStorage(false);
       this.state.offside = !this.state.offside;
       this.save();
       this.render();
     },
 
     selectPlayer(playerId) {
+      this.syncFromStorage(false);
       if (!this.isUnlocked(playerId)) {
         return;
       }
@@ -210,6 +257,7 @@
      * loses nothing. Counting the same result twice is not possible.
      */
     recordMatch(result) {
+      this.syncFromStorage(false);
       if (!result || result.recorded) {
         return;
       }
@@ -235,6 +283,7 @@
 
     /** Leave the result screen for the squad screen. */
     finishMatch(result) {
+      this.syncFromStorage(false);
       if (!result) {
         return;
       }
@@ -247,6 +296,7 @@
     },
 
     openPack() {
+      this.syncFromStorage(false);
       if (this.getPackCount() < 1) {
         this.state.lastPackResult = { type: "empty" };
         this.render();
@@ -312,6 +362,7 @@
         this.state.coins += 50;
         this.state.lastPackResult = {
           type: "complete",
+          packTypeId: packType.id,
         };
         this.playRewardSound("complete");
       }
@@ -348,13 +399,14 @@
     },
 
     buyPack(packTypeId = "target-draft") {
+      this.syncFromStorage(false);
       const packType = window.GAME_DATA.getPackTypeById(packTypeId);
       if (this.state.coins < packType.cost || this.getPackStock(packType.id) < 1) {
         return;
       }
 
       this.state.coins -= packType.cost;
-      this.state.packQueue.push(packType.id);
+      this.state.packQueue = orderPacks([...this.state.packQueue, packType.id]);
       this.state.lastPackResult = null;
       this.state.lastMilestone = null;
       this.state.screen = "pack";
@@ -397,6 +449,7 @@
       }
       try {
         localStorage.removeItem(SAVE_KEY);
+        lastRaw = null;
       } catch (error) {
         // Nothing was stored, so there is nothing to remove.
       }
@@ -407,4 +460,18 @@
 
   window.BenchToBallonDor = app;
   app.render();
+
+  // Another tab or window of the game saving is announced by a "storage" event. A page that was asleep
+  // in the background can miss it, so look again whenever this one comes back into view.
+  window.addEventListener("storage", (event) => {
+    if (event.key === SAVE_KEY || event.key === null) app.syncFromStorage();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) app.syncFromStorage();
+  });
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) app.syncFromStorage();
+    });
+  }
 })();

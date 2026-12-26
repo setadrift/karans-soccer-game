@@ -62,6 +62,37 @@ test("if softening makes no difference it puts the picture back and stops", () =
   assert.deepEqual(feed(governor, 33.3, 1500), []);
 });
 
+test("a later slow spell is judged on its own, not against the first one", () => {
+  const governor = createResolutionGovernor(2);
+  assert.deepEqual(feed(governor, 33, 150), [1.6]);
+  assert.deepEqual(feed(governor, 30, 150), [1.28]);
+  // Softening worked: a long smooth stretch.
+  assert.deepEqual(feed(governor, 16.7, 150 * 60), []);
+  // Later it is slow again, as slow as at the very start. That is a new problem, not proof that
+  // softening never helped: it goes a step softer and does not snap back to full sharpness.
+  assert.deepEqual(feed(governor, 33, 150), [1.024]);
+  assert.equal(governor.settled, false);
+  assert.equal(governor.helped, true);
+});
+
+test("a spell softening cannot cure goes back to where that spell began", () => {
+  const governor = createResolutionGovernor(2);
+  assert.deepEqual(feed(governor, 33, 150), [1.6]);
+  assert.deepEqual(feed(governor, 16.7, 150 * 6), []);
+  // Now something else is slowing it down: two more steps change nothing.
+  assert.deepEqual(feed(governor, 33.3, 450), [1.28, 1.024, 1.6]);
+  assert.equal(governor.settled, true);
+  assert.equal(governor.helped, true, "softening did help once, so the softer picture is kept");
+});
+
+test("slow and smooth windows by turns cannot walk it down to the floor", () => {
+  const governor = createResolutionGovernor(2);
+  const changes = [];
+  for (let window = 0; window < 40; window += 1) changes.push(...feed(governor, window % 2 ? 16.7 : 33.3, 150));
+  assert.deepEqual(changes, [1.6, 1.28, 2]);
+  assert.equal(governor.helped, false);
+});
+
 test("a pause does not count as slow frames", () => {
   const governor = createResolutionGovernor(2);
   feed(governor, 33, 140);

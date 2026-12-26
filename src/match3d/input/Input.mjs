@@ -28,6 +28,8 @@ const SHARED = [
 const PAD_BUTTONS = { pass: [0], shoot: [1], lob: [2], through: [3], sprint: [5, 7] };
 const STICK_DEADZONE = 0.18;
 
+const isCommand = (event) => event.key === "Meta" || event.code === "MetaLeft" || event.code === "MetaRight";
+
 const newPad = () => ({
   x: 0, z: 0, rx: 0, ry: 0, sprint: false, pass: false, shoot: false, lob: false, through: false,
   passDown: false, shootDown: false, shootUp: false, lobDown: false, throughDown: false,
@@ -54,6 +56,11 @@ export class Input {
     this.padHeld = this.layouts.map(() => ({ pass: false, shoot: false, lob: false, through: false }));
     this.virtual = { x: 0, z: 0, sprint: false, pass: false, shoot: false, lob: false, through: false };
     this.enabled = true;
+    // False while the match is paused or over: then the keyboard belongs to the page (see setLive).
+    this.live = true;
+    // Which controller each person has, by its place in the browser's list (see assignPads).
+    this.padSlot = this.layouts.map(() => null);
+    this.padSync = false;
     // What each person last used ("keys", "pad" or "touch"), so the display can name the right buttons.
     const touchFirst = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
     this.device = this.layouts.map((layout, i) => (i === 0 && touchFirst ? "touch" : "keys"));
@@ -68,30 +75,72 @@ export class Input {
         if (!event.repeat && this.onMute) this.onMute();
         return;
       }
+      // macOS sends no key-up for a key let go of while Command is down, so nothing stays held through it.
+      if (isCommand(event)) {
+        this.releaseKeys();
+        return;
+      }
+      // Paused or over: Enter and Space work the buttons on the page, and Tab moves between them.
+      if (!this.live) return;
+      if (event.code === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        // In play there is nothing on the page to tab to. The keyboard would go to the browser's own
+        // toolbar and the game would stop answering.
+        event.preventDefault();
+        return;
+      }
       const hit = this.codes.get(event.code);
       if (!hit || event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
-      if (event.repeat || this.keys.has(event.code)) return;
+      if (this.keys.has(event.code)) return;
       const [player, action] = hit;
+      // A repeat of a key this page has as up: it was let go of on the player's behalf (the window lost
+      // the keyboard, Command was pressed) while still held down. Running carries on; a button has to
+      // be pressed again.
+      if (event.repeat && BUTTONS.includes(action)) return;
       const was = this.held(player, action);
       this.keys.add(event.code);
       this.device[player] = "keys";
       if (!was) this.press(player, action);
     };
     this.onKeyUp = (event) => {
+      if (isCommand(event)) {
+        this.releaseKeys();
+        return;
+      }
       const hit = this.codes.get(event.code);
       if (!hit || !this.keys.has(event.code)) return;
       this.keys.delete(event.code);
       const [player, action] = hit;
       if (!this.held(player, action)) this.release(player, action);
     };
-    this.onBlur = () => {
-      // Keys released while the window is elsewhere never send a key-up.
-      for (const code of [...this.keys]) this.onKeyUp({ code });
-    };
+    // Keys released while the window is elsewhere never send a key-up.
+    this.onBlur = () => this.releaseKeys();
     target.addEventListener("keydown", this.onKeyDown);
     target.addEventListener("keyup", this.onKeyUp);
     target.addEventListener("blur", this.onBlur);
+  }
+
+  /** Let go of every key that is down. */
+  releaseKeys() {
+    for (const code of [...this.keys]) this.onKeyUp({ code });
+  }
+
+  /**
+   * Whether the match is taking input. While it is not (paused, or over) the keyboard belongs to the
+   * page, and nothing pressed in that time is waiting for the match when it carries on.
+   */
+  setLive(live) {
+    if (this.live === Boolean(live)) return;
+    this.live = Boolean(live);
+    if (this.live) {
+      // A controller button held down through the pause is not a new press.
+      this.padSync = true;
+      return;
+    }
+    this.releaseKeys();
+    // A press from the same instant as the pause is dropped. Letting go of a shot still counts, so a
+    // shot being wound up is struck when play carries on.
+    for (const edges of this.edges) for (const k of Object.keys(edges)) if (k !== "shootUp") edges[k] = false;
   }
 
   held(player, action) {
@@ -123,26 +172,42 @@ export class Input {
 
   setVirtualButton(action, down) {
     if (!BUTTONS.includes(action) || this.virtual[action] === Boolean(down)) return;
+    if (down && !this.live) return;
     this.virtual[action] = Boolean(down);
     if (down) this.device[0] = "touch";
     if (down) this.press(0, action);
     else this.release(0, action);
   }
 
-  /** A quick tap from a button that only reports presses. */
-  pressVirtualAction(name) {
-    const action = name === "tackle" ? "shoot" : name;
-    if (!BUTTONS.includes(action)) return;
-    this.setVirtualButton(action, true);
-    setTimeout(() => this.setVirtualButton(action, false), 90);
-  }
-
   // ---------------------------------------------------------------- reading
+
+  /**
+   * Which controller each person has. Once somebody has one it stays theirs: if it goes to sleep or is
+   * unplugged, the other person's controller does not slide into its place. Somebody without one takes
+   * the first controller that nobody is using.
+   */
+  assignPads(gamepads) {
+    const usable = (slot) => {
+      const gp = slot === null ? null : gamepads[slot];
+      return gp && gp.connected && gp.mapping === "standard" ? gp : null;
+    };
+    const inUse = new Set(this.padSlot.filter((slot) => usable(slot)));
+    return this.padSlot.map((slot, i) => {
+      if (usable(slot)) return usable(slot);
+      for (let s = 0; s < gamepads.length; s += 1) {
+        if (!usable(s) || inUse.has(s)) continue;
+        this.padSlot[i] = s;
+        inUse.add(s);
+        return usable(s);
+      }
+      return null;
+    });
+  }
 
   /** The pads as they stand now. Call `consumeEdges` once the engine has seen them. */
   read() {
     const gamepads = typeof navigator !== "undefined" && navigator.getGamepads ? navigator.getGamepads() : [];
-    let slot = 0;
+    const controllers = this.assignPads(gamepads);
     for (let i = 0; i < this.pads.length; i += 1) {
       const pad = this.pads[i];
       const key = (action) => this.held(i, action);
@@ -159,13 +224,7 @@ export class Input {
         for (const b of BUTTONS) buttons[b] = buttons[b] || this.virtual[b];
       }
 
-      // Controllers are handed out in the order they are plugged in.
-      let gp = null;
-      while (slot < gamepads.length && !gp) {
-        const candidate = gamepads[slot];
-        slot += 1;
-        if (candidate && candidate.connected && candidate.mapping === "standard") gp = candidate;
-      }
+      const gp = controllers[i];
       const heldBefore = this.padHeld[i];
       if (gp) {
         const sx = gp.axes[0] || 0;
@@ -188,7 +247,7 @@ export class Input {
         for (const b of BUTTONS) {
           const now = down(PAD_BUTTONS[b]);
           if (now) this.device[i] = "pad";
-          if (now && !heldBefore[b]) this.press(i, b);
+          if (now && !heldBefore[b] && !this.padSync) this.press(i, b);
           if (!now && heldBefore[b] && !buttons[b]) this.release(i, b);
           heldBefore[b] = now;
           buttons[b] = buttons[b] || now;
@@ -214,6 +273,7 @@ export class Input {
       Object.assign(pad, this.edges[i]);
       if (!this.enabled) Object.assign(pad, newPad());
     }
+    this.padSync = false;
     return this.pads;
   }
 

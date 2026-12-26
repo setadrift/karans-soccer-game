@@ -4,20 +4,23 @@
 const SLOW_FRAME = 21; // milliseconds: slower than about 48 frames a second
 const WINDOW = 150; // frames looked at before deciding anything
 const STEP = 0.8; // each step draws about a third fewer pixels
+const CALM = 4; // windows in a row without trouble before a slow spell counts as over
 export const MIN_RATIO = 0.75;
 
 /**
  * `startRatio` is the pixel ratio the picture is drawn at now. Feed it the gap before every frame.
- * It lowers the ratio a step at a time while most frames are slow. If two steps make no difference, the
- * pixels were never the problem (a 30 Hz screen, a busy processor), so it puts the picture back and stops.
+ * It lowers the ratio a step at a time while most frames are slow. A slow spell that two steps do
+ * nothing for was never about the pixels (a 30 Hz screen, a busy processor): the picture goes back to
+ * where that spell found it and the governor stops. A spell that passes is forgotten, so the next one
+ * is judged on its own and not against it.
  */
 export function createResolutionGovernor(startRatio) {
   let ratio = startRatio;
   let frames = 0;
   let slow = 0;
   let sum = 0;
-  let first = null;
-  let steps = 0;
+  let spell = null; // the slow spell being dealt with: the ratio and frame time it began at, steps taken
+  let calm = 0; // windows in a row without trouble
   let settled = false;
   let helped = true;
   return {
@@ -28,7 +31,7 @@ export function createResolutionGovernor(startRatio) {
     get settled() {
       return settled;
     },
-    /** False if softening the picture made no difference on this machine. */
+    /** False if softening the picture has never made any difference on this machine. */
     get helped() {
       return helped;
     },
@@ -46,12 +49,17 @@ export function createResolutionGovernor(startRatio) {
       const mean = sum / frames;
       const struggling = slow > frames * 0.4;
       frames = slow = sum = 0;
-      if (!struggling) return null;
-      if (!first) first = { ratio, mean };
-      if (steps >= 2 && mean > first.mean * 0.9) {
+      if (!struggling) {
+        calm += 1;
+        if (calm >= CALM) spell = null;
+        return null;
+      }
+      calm = 0;
+      if (!spell) spell = { ratio, mean, steps: 0 };
+      if (spell.steps >= 2 && mean > spell.mean * 0.9) {
         settled = true;
-        helped = false;
-        ratio = first.ratio;
+        helped = spell.ratio < startRatio;
+        ratio = spell.ratio;
         return ratio;
       }
       if (ratio <= MIN_RATIO) {
@@ -59,7 +67,7 @@ export function createResolutionGovernor(startRatio) {
         return null;
       }
       ratio = Math.max(MIN_RATIO, ratio * STEP);
-      steps += 1;
+      spell.steps += 1;
       return ratio;
     },
   };
