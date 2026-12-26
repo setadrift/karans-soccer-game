@@ -153,13 +153,15 @@ export class MatchSim {
     // The clock starts with the kick: time spent lining up a kick-off is not played time.
     if (!(phase === "setpiece" && this.set && this.set.kind === "kickoff")) this.clock += dt;
     if (this.owner >= 0) this.stats[this.players[this.owner].team].possession += dt;
+    // A half lasts its time, then runs on until the attack in progress is over (but not for ever).
+    const length = this.half < 3 ? this.halfSeconds : MATCH.goldenSeconds;
     if (phase === "dead" && this.t >= this.next.wait) {
-      if (this.half < 3 && this.clock >= this.halfSeconds && this.next.kind !== "penalty") this.endHalf();
+      if (this.clock >= length && this.next.kind !== "penalty") this.endHalf();
       else beginRestart(this, this.next);
       return;
     }
-    if (this.half < 3 && this.clock >= this.halfSeconds && phase === "play") {
-      const late = this.clock >= this.halfSeconds + MATCH.maxStoppage;
+    if (this.clock >= length && phase === "play") {
+      const late = this.clock >= length + MATCH.maxStoppage;
       if (late || !this.dangerous()) this.endHalf();
     }
   }
@@ -202,7 +204,8 @@ export class MatchSim {
   endHalf() {
     this.emit("whistle", 0, 0, 0, this.half === 1 ? 2 : 3);
     this.dropBall();
-    if (this.half === 2 && this.teams[0].score !== this.teams[1].score) {
+    // Full time with a winner, or next-goal-wins with no goal: that is the match.
+    if (this.half === 3 || (this.half === 2 && this.teams[0].score !== this.teams[1].score)) {
       this.finish();
       return;
     }
@@ -238,11 +241,21 @@ export class MatchSim {
     this.pathDirty = true;
   }
 
-  /** Match minute as shown on the scoreboard. */
-  /** 0..1 as next-goal-wins goes on: tired legs, loose marking and tired keepers settle it. */
+  /**
+   * How tired everyone is in next-goal-wins: 0 at its start, 1 after a minute, and on up to 1.8.
+   * Tired legs, loose marking and slow keepers open the game up, so a goal nearly always comes.
+   */
   fatigue() {
-    return this.half === 3 ? clamp01((this.clock - 12) / 70) : 0;
+    if (this.half !== 3) return 0;
+    return clamp01((this.clock - 10) / 50) + clamp01((this.clock - 60) / 80) * 0.8;
   }
+
+  /** Seconds of next-goal-wins left before it is called a draw. */
+  goldenLeft() {
+    return this.half === 3 ? Math.max(0, MATCH.goldenSeconds - this.clock) : 0;
+  }
+
+  /** Match minute as shown on the scoreboard. */
 
   minute() {
     const run = (this.clock / this.halfSeconds) * 45;
@@ -763,6 +776,7 @@ export class MatchSim {
     });
     return {
       won: this.teams[0].score > this.teams[1].score,
+      drawn: this.teams[0].score === this.teams[1].score,
       teams: [this.teams[0].name, this.teams[1].name],
       playerScore: this.teams[0].score,
       aiScore: this.teams[1].score,

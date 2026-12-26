@@ -205,6 +205,11 @@
         this.state.coins += 125;
         this.state.lastMilestone = this.getMilestoneMessage(this.state.wins);
         this.state.screen = "lineup";
+      } else if (result.drawn) {
+        // Level after next-goal-wins ran out: no win, no loss, a few coins for the effort.
+        this.state.coins += 40;
+        this.state.lastMilestone = null;
+        this.state.screen = "lineup";
       } else {
         this.state.losses += 1;
         this.state.coins += 10;

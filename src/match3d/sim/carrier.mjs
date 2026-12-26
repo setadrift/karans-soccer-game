@@ -216,7 +216,7 @@ function decide(sim, p, team, brain) {
   const settled = sim.now - p.gotAt > brain.hold * (close < 2.4 ? 0.4 : 1) + 0.08;
   // The longer a side has had it, the more it looks forward.
   const late = sim.fatigue();
-  const hurry = Math.max(late, clamp01((sim.now - team.wonAt - 2) / 7));
+  const hurry = Math.max(Math.min(1, late), clamp01((sim.now - team.wonAt - 2) / 7));
   pick.score = -Infinity;
   weighRuns(sim, p, team, noise, hurry);
   if (settled) {

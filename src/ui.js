@@ -755,12 +755,27 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
       // A friendly changes nothing in the save, so it is never handed to finishMatch.
       app.pendingMatchResult = friendly ? null : result;
       app.friendlyOver = friendly;
-      const heading = friendly ? `${result.won ? "Player 1" : "Player 2"} wins` : result.won ? "Match won" : "Match lost";
-      const reward = friendly ? "A friendly: no coins or wins change." : result.won ? "You earned 125 coins." : "You earned 10 coins.";
+      const heading = friendly
+        ? result.drawn
+          ? "It's a draw"
+          : `${result.won ? "Player 1" : "Player 2"} wins`
+        : result.drawn
+          ? "Match drawn"
+          : result.won
+            ? "Match won"
+            : "Match lost";
+      const reward = friendly
+        ? "A friendly: no coins or wins change."
+        : result.drawn
+          ? "Nobody could find a winner. You earned 40 coins."
+          : result.won
+            ? "You earned 125 coins."
+            : "You earned 10 coins.";
+      const party = friendly ? !result.drawn : result.won;
       resultOverlay.classList.add("is-visible");
       resultOverlay.innerHTML = `
         <div class="result-panel">
-          ${result.won || friendly ? `<div class="confetti match-confetti" aria-hidden="true">${confettiMarkup()}</div>` : ""}
+          ${party ? `<div class="confetti match-confetti" aria-hidden="true">${confettiMarkup()}</div>` : ""}
           <p class="game-label">${heading}</p>
           <h2>${result.playerScore} - ${result.aiScore}</h2>
           <p class="result-teams">${escapeHtml(result.teams[0])} v ${escapeHtml(result.teams[1])}</p>

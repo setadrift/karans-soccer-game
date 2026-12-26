@@ -146,6 +146,7 @@ export class Hud {
       this.say("GOAL!", `${name(g.id)}${g.own ? " (own goal)" : ""} ${minute}`, 3.6, tone);
     } else if (e.type === "halftime") this.say("Half time", `${sim.teams[0].score} - ${sim.teams[1].score}`, 2.6);
     else if (e.type === "golden") this.say("Level at full time", "Next goal wins", 2.8);
+    else if (e.type === "fulltime" && sim.half === 3 && sim.teams[0].score === sim.teams[1].score) this.say("Full time", "Nobody could find a winner: it's a draw", 6);
     else if (e.type === "fulltime") this.say("Full time", `${sim.teams[0].score} - ${sim.teams[1].score}`, 6);
     else if (e.type === "offside") this.say("Offside", name(e.id), 1.8);
     else if (e.type === "foul") this.say(e.extra?.penalty ? "Penalty!" : "Foul", name(e.id), 1.8);
@@ -175,7 +176,11 @@ export class Hud {
     const score = `${sim.teams[0].score} - ${sim.teams[1].score}`;
     if (score !== this.shown.score) this.score.textContent = this.shown.score = score;
     let clock;
-    if (sim.half === 3) clock = "NEXT GOAL WINS";
+    if (sim.half === 3) {
+      // Counts down: if nobody scores before it runs out, the match is a draw.
+      const left = Math.ceil(sim.goldenLeft());
+      clock = `NEXT GOAL WINS ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    }
     else {
       const minute = sim.minute();
       if (minute.extra) clock = `${minute.base}:00 +${minute.extra}`;

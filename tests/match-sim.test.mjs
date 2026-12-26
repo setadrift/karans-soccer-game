@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { MatchSim } from "../src/match3d/sim/MatchSim.mjs";
-import { rivalBrain, TEAMMATE } from "../src/match3d/config.mjs";
+import { MATCH, rivalBrain, TEAMMATE } from "../src/match3d/config.mjs";
 import { HOME_KIT, RIVALS, buildHomeSquad, buildRivalSquad } from "../src/match3d/sim/squads.mjs";
 
 const sandbox = { window: {} };
@@ -55,9 +55,12 @@ function playOut(sim, pads = null, label = "") {
 test("matches between two computer sides finish cleanly at every difficulty", () => {
   for (const [tier, wins] of [["easy", 0], ["medium", 4], ["hard", 9]]) {
     for (const seed of [11, 12]) {
-      const result = playOut(match({ tier, seed, wins }), null, `${tier} seed ${seed}`);
-      assert.notEqual(result.playerScore, result.aiScore, "a match never ends level: the next goal wins");
+      const sim = match({ tier, seed, wins });
+      const result = playOut(sim, null, `${tier} seed ${seed}`);
       assert.equal(result.won, result.playerScore > result.aiScore);
+      assert.equal(result.drawn, result.playerScore === result.aiScore);
+      // Level at full time means next goal wins, and only if that runs its full time is it a draw.
+      if (result.drawn) assert.ok(sim.half === 3 && sim.clock >= MATCH.goldenSeconds, "a draw only comes after the whole of next-goal-wins");
       assert.equal(result.goals.length, result.playerScore + result.aiScore);
       for (const goal of result.goals) assert.ok(goal.name, "every goal has a scorer's name");
     }
@@ -75,6 +78,17 @@ test("a two-player friendly is played between equal teams, and finishes with nob
     assert.deepEqual(sim.teams[1].players[slot].info.rate, sim.teams[0].players[slot].info.rate, `slot ${slot} has the same abilities`);
   }
   playOut(sim, [NO_KEYS, NO_KEYS], "friendly");
+});
+
+test("next-goal-wins cannot go on for ever: two sides that never score get a draw", () => {
+  // Nobody at either keyboard, so nobody shoots: the match must still end, level, after the limit.
+  const sim = match({ seed: 5000, humans: [{ team: 0 }, { team: 1 }], friendly: true });
+  const result = playOut(sim, [NO_KEYS, NO_KEYS], "nobody playing");
+  if (result.drawn) {
+    assert.equal(sim.half, 3);
+    assert.ok(sim.clock >= MATCH.goldenSeconds && sim.clock <= MATCH.goldenSeconds + MATCH.maxStoppage + 12, `ended at ${sim.clock}`);
+  }
+  assert.ok(sim.now < 180 * 2 + MATCH.goldenSeconds + 120, `the whole match took ${sim.now} seconds`);
 });
 
 test("the clock starts with the kick-off, not before it", () => {

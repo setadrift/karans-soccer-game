@@ -103,4 +103,6 @@ export const MATCH = Object.freeze({
   goalTime: 4.2,
   humanRestartLimit: 9,
   maxStoppage: 14,
+  // Level at full time means next goal wins. If nobody finds one in this long, it is a draw.
+  goldenSeconds: 150,
 });
