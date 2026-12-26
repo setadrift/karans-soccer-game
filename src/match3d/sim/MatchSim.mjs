@@ -150,7 +150,8 @@ export class MatchSim {
       if (this.t >= 2.8) this.startHalf();
       return;
     }
-    this.clock += dt;
+    // The clock starts with the kick: time spent lining up a kick-off is not played time.
+    if (!(phase === "setpiece" && this.set && this.set.kind === "kickoff")) this.clock += dt;
     if (this.owner >= 0) this.stats[this.players[this.owner].team].possession += dt;
     if (phase === "dead" && this.t >= this.next.wait) {
       if (this.half < 3 && this.clock >= this.halfSeconds && this.next.kind !== "penalty") this.endHalf();

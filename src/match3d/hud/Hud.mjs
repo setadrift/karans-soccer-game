@@ -1,4 +1,4 @@
-// The on-screen display: score and clock, who you are controlling, the shot power bar, the radar,
+// The on-screen display: score and clock, who each person is controlling, the shot power bar, the radar,
 // the key hints and the big messages (GOAL!, half time, offside...).
 
 const escapeHtml = (value) =>
@@ -6,19 +6,53 @@ const escapeHtml = (value) =>
 
 const RESTART_NAMES = { corner: "Corner", goalkick: "Goal kick", penalty: "Penalty", freekick: "Free kick" };
 
-const HINTS = {
-  attack: [["J", "Pass"], ["K", "Shoot (hold)"], ["L", "Lob / cross"], ["I", "Through ball"], ["Shift", "Sprint"]],
-  defend: [["J", "Switch player"], ["K", "Tackle"], ["L", "Slide"], ["I", "Keeper out"], ["Shift", "Sprint"]],
-  keeper: [["J", "Throw"], ["K", "Kick long"]],
-  restart: [["J", "Pass"], ["K", "Shoot / long"], ["L", "Cross"]],
-};
+// The keys as they are printed on screen. They must match the layouts in input/Input.mjs.
+const SOLO_KEYS = [{ move: "W A S D", moveAlt: "arrows", sprint: "Shift", pass: "J", shoot: "K", shootAlt: "Space", lob: "L", through: "I" }];
+const DUO_KEYS = [
+  { move: "W A S D", sprint: "Left Shift", pass: "F", shoot: "G", shootAlt: "Space", lob: "H", through: "T" },
+  { move: "Arrows", sprint: "Right Shift", pass: "K", shoot: "L", shootAlt: "Enter", lob: ";", through: "O" },
+];
+const MARKERS = ["#ffe14a", "#59e0ff"]; // the same colours as the rings under the players
+
+// With two people there is one small row of hints each, so the labels are kept to a word.
+const hintsFor = (mode, k, brief = false) =>
+  ({
+    attack: brief
+      ? [[k.pass, "Pass"], [k.shoot, "Shoot"], [k.lob, "Lob"], [k.through, "Through"]]
+      : [[k.pass, "Pass"], [k.shoot, "Shoot (hold)"], [k.lob, "Lob / cross"], [k.through, "Through ball"], [k.sprint, "Sprint"]],
+    defend: brief
+      ? [[k.pass, "Switch"], [k.shoot, "Tackle"], [k.lob, "Slide"], [k.through, "Keeper"]]
+      : [[k.pass, "Switch player"], [k.shoot, "Tackle"], [k.lob, "Slide"], [k.through, "Keeper out"], [k.sprint, "Sprint"]],
+    keeper: [[k.pass, "Throw"], [k.shoot, brief ? "Kick" : "Kick long"]],
+    restart: brief ? [[k.pass, "Pass"], [k.shoot, "Shoot"], [k.lob, "Cross"]] : [[k.pass, "Pass"], [k.shoot, "Shoot / long"], [k.lob, "Cross"]],
+  })[mode];
+
+const keyList = (k) => `
+  <span><kbd>${k.move}</kbd>${k.moveAlt ? ` or ${k.moveAlt}:` : ""} run</span><span><kbd>${k.sprint}</kbd> sprint</span>
+  <span><kbd>${k.pass}</kbd> pass / switch player</span><span><kbd>${k.shoot}</kbd> or <kbd>${k.shootAlt}</kbd> shoot (hold) / tackle</span>
+  <span><kbd>${k.lob}</kbd> lob or cross / slide</span><span><kbd>${k.through}</kbd> through ball / keeper out</span>`;
 
 export class Hud {
   constructor(root, sim, { onResume, onQuit, onSound, muted = false } = {}) {
     this.sim = sim;
+    this.duo = sim.humans.length > 1;
+    this.keys = this.duo ? DUO_KEYS : SOLO_KEYS;
     this.el = document.createElement("div");
-    this.el.className = "m3d-hud";
+    this.el.className = `m3d-hud${this.duo ? " duo" : ""}`;
     const [home, away] = sim.teams;
+    const panel = (i) => `
+      <div class="m3d-player p${i + 1}" data-panel style="--marker:${MARKERS[i]}">
+        <div class="m3d-face" data-face></div>
+        <div class="m3d-player-text">
+          <strong data-name></strong>
+          <span data-role></span>
+          <div class="m3d-stamina"><i data-stamina></i></div>
+        </div>
+        ${this.duo ? `<div class="m3d-charge" data-charge hidden><i></i></div><div class="m3d-panel-hints" data-panel-hints></div>` : ""}
+      </div>`;
+    const skip = this.duo
+      ? `Press <kbd>${this.keys[0].pass}</kbd> or <kbd>${this.keys[1].pass}</kbd> to skip`
+      : `Press <kbd>${this.keys[0].pass}</kbd> to skip`;
     this.el.innerHTML = `
       <div class="m3d-score" aria-live="polite">
         <span class="m3d-team"><i style="background:${home.kit.shirt}"></i>${escapeHtml(home.short)}</span>
@@ -27,53 +61,56 @@ export class Hud {
         <span class="m3d-clock" data-clock>0:00</span>
       </div>
       <div class="m3d-banner" data-banner hidden><strong></strong><span></span></div>
-      <div class="m3d-replay" data-replay hidden><b>REPLAY</b><span>Press <kbd>J</kbd> to skip</span></div>
-      <div class="m3d-player" data-player>
-        <div class="m3d-face" data-face></div>
-        <div class="m3d-player-text">
-          <strong data-name></strong>
-          <span data-role></span>
-          <div class="m3d-stamina"><i data-stamina></i></div>
-        </div>
-      </div>
+      <div class="m3d-replay" data-replay hidden><b>REPLAY</b><span>${skip}</span></div>
+      ${sim.humans.map((h, i) => panel(i)).join("")}
       <div class="m3d-power" data-power hidden><i></i></div>
       <canvas class="m3d-radar" data-radar width="176" height="116" aria-hidden="true"></canvas>
       <div class="m3d-hints" data-hints></div>
       <div class="m3d-pause" data-pause hidden>
         <div class="m3d-pause-panel">
           <h2>Paused</h2>
-          <div class="m3d-keys">
-            <span><kbd>W A S D</kbd> or arrows: run</span><span><kbd>Shift</kbd> sprint</span>
-            <span><kbd>J</kbd> pass / switch player</span><span><kbd>K</kbd> or <kbd>Space</kbd> shoot (hold) / tackle</span>
-            <span><kbd>L</kbd> lob or cross / slide</span><span><kbd>I</kbd> through ball / keeper out</span>
-          </div>
+          ${
+            this.duo
+              ? `<div class="m3d-keys-duo">
+                  <div class="m3d-keys"><b style="color:${MARKERS[0]}">Player 1 · ${escapeHtml(home.name)}</b>${keyList(this.keys[0])}</div>
+                  <div class="m3d-keys"><b style="color:${MARKERS[1]}">Player 2 · ${escapeHtml(away.name)}</b>${keyList(this.keys[1])}</div>
+                </div>`
+              : `<div class="m3d-keys">${keyList(this.keys[0])}</div>`
+          }
           <button class="primary-btn" type="button" data-resume>Resume</button>
           <button class="secondary-btn" type="button" data-sound></button>
           <button class="secondary-btn" type="button" data-quit>Quit match</button>
         </div>
       </div>`;
     root.appendChild(this.el);
-    const q = (name) => this.el.querySelector(`[data-${name}]`);
+    const q = (name, from = this.el) => from.querySelector(`[data-${name}]`);
     this.score = q("score");
     this.clock = q("clock");
     this.banner = q("banner");
-    this.player = q("player");
-    this.face = q("face");
-    this.name = q("name");
-    this.role = q("role");
-    this.stamina = q("stamina");
     this.power = q("power");
     this.radar = q("radar");
     this.hints = q("hints");
     this.pause = q("pause");
     this.replayTag = q("replay");
     this.soundButton = q("sound");
+    this.panels = [...this.el.querySelectorAll("[data-panel]")].map((el) => ({
+      el,
+      face: q("face", el),
+      name: q("name", el),
+      role: q("role", el),
+      stamina: q("stamina", el),
+      charge: q("charge", el),
+      hints: q("panel-hints", el),
+      id: -2,
+      mode: "",
+      charging: false,
+    }));
     q("resume").addEventListener("click", () => onResume && onResume());
     q("quit").addEventListener("click", () => onQuit && onQuit());
     this.soundButton.addEventListener("click", () => onSound && onSound());
     this.setMuted(muted);
     this.bannerLeft = 0;
-    this.shown = { score: "", clock: "", id: -2, hints: "", power: false };
+    this.shown = { score: "", clock: "" };
     this.frame = 0;
     this.radarContext = this.radar.getContext("2d");
   }
@@ -104,7 +141,9 @@ export class Hud {
     if (e.type === "goal") {
       const g = e.extra;
       const minute = g.minute.extra ? `${g.minute.base}+${g.minute.extra}'` : `${g.minute.base}'`;
-      this.say("GOAL!", `${name(g.id)}${g.own ? " (own goal)" : ""} ${minute}`, 3.6, g.team === 0 ? "good" : "bad");
+      // With two people playing, a goal is good news for one of them whoever scores.
+      const tone = this.duo || !sim.humans.length || g.team === sim.humans[0].team ? "good" : "bad";
+      this.say("GOAL!", `${name(g.id)}${g.own ? " (own goal)" : ""} ${minute}`, 3.6, tone);
     } else if (e.type === "halftime") this.say("Half time", `${sim.teams[0].score} - ${sim.teams[1].score}`, 2.6);
     else if (e.type === "golden") this.say("Level at full time", "Next goal wins", 2.8);
     else if (e.type === "fulltime") this.say("Full time", `${sim.teams[0].score} - ${sim.teams[1].score}`, 6);
@@ -113,10 +152,14 @@ export class Hud {
     else if (e.type === "card") this.say(e.s >= 2 ? "Red card" : "Yellow card", name(e.id), 2.2, "bad");
     else if (e.type === "cut") {
       const kind = e.extra?.kind;
-      const human = sim.humans.some((h) => h.team === e.extra?.team);
+      const who = sim.humans.findIndex((h) => h.team === e.extra?.team);
+      const k = who >= 0 ? this.keys[who] : null;
+      const label = this.duo && who >= 0 ? `Player ${who + 1}: ` : "";
       if (kind === "kickoff") {
-        if (human && sim.clock < 1 && sim.half === 1) this.say("Kick-off", "Press J to pass", 3);
-      } else if (RESTART_NAMES[kind]) this.say(RESTART_NAMES[kind], human ? "Aim with the arrows, then J, K or L" : "", 2);
+        if (k && sim.clock < 1 && sim.half === 1) this.say("Kick-off", `${label}press ${k.pass} to pass`.replace(/^p/, "P"), 3);
+      } else if (RESTART_NAMES[kind]) {
+        this.say(RESTART_NAMES[kind], k ? `${label}aim, then ${k.pass}, ${k.shoot} or ${k.lob}`.replace(/^a/, "A") : "", 2);
+      }
     }
   }
 
@@ -143,38 +186,43 @@ export class Hud {
     }
     if (clock !== this.shown.clock) this.clock.textContent = this.shown.clock = clock;
 
-    const h = sim.humans[0];
-    const p = h && h.id >= 0 ? sim.players[h.id] : null;
-    if ((p ? p.id : -1) !== this.shown.id) {
-      this.shown.id = p ? p.id : -1;
-      this.player.style.visibility = p ? "visible" : "hidden";
-      if (p) {
-        this.name.textContent = p.info.name;
-        this.role.textContent = `${p.role} · ${p.info.number}`;
-        this.face.style.backgroundImage = p.info.photoUrl ? `url("${p.info.photoUrl}")` : "none";
-        this.face.textContent = p.info.photoUrl ? "" : p.info.number;
-      }
-    }
-    if (p) {
-      this.stamina.style.transform = `scaleX(${Math.max(0.02, p.stamina).toFixed(3)})`;
-      this.stamina.className = p.stamina < 0.3 ? "low" : "";
-    }
-
-    // Power bar: a shot being charged in open play, or a set piece being wound up.
     const set = sim.set;
-    const charge = h && h.charging ? Math.min(1, h.charge) : set && set.human !== null && set.charging ? Math.min(1, set.power) : -1;
-    if (charge >= 0 !== this.shown.power) this.power.hidden = !(this.shown.power = charge >= 0);
-    if (charge >= 0) this.power.firstElementChild.style.transform = `scaleX(${charge.toFixed(3)})`;
+    for (let i = 0; i < this.panels.length; i += 1) {
+      const panel = this.panels[i];
+      const h = sim.humans[i];
+      const p = h.id >= 0 ? sim.players[h.id] : null;
+      if ((p ? p.id : -1) !== panel.id) {
+        panel.id = p ? p.id : -1;
+        panel.el.style.visibility = p ? "visible" : "hidden";
+        if (p) {
+          panel.name.textContent = p.info.name;
+          panel.role.textContent = `${this.duo ? `P${i + 1} · ` : ""}${p.role} · ${p.info.number}`;
+          panel.face.style.backgroundImage = p.info.photoUrl ? `url("${p.info.photoUrl}")` : "none";
+          panel.face.textContent = p.info.photoUrl ? "" : p.info.number;
+        }
+      }
+      if (p) {
+        panel.stamina.style.transform = `scaleX(${Math.max(0.02, p.stamina).toFixed(3)})`;
+        panel.stamina.className = p.stamina < 0.3 ? "low" : "";
+      }
 
-    let mode = "defend";
-    if (p) {
-      if (sim.phase === "setpiece" && set && set.human !== null) mode = "restart";
-      else if (sim.held === p.id) mode = "keeper";
-      else if (sim.owner === p.id || (sim.owner < 0 && sim.control === p.team && sim.pass && sim.pass.to === p.id)) mode = "attack";
-    }
-    if (mode !== this.shown.hints) {
-      this.shown.hints = mode;
-      this.hints.innerHTML = HINTS[mode].map(([key, label]) => `<span><kbd>${key}</kbd>${label}</span>`).join("");
+      // Power bar: a shot being charged in open play, or a set piece being wound up.
+      const charge = h.charging ? Math.min(1, h.charge) : set && set.human === i && set.charging ? Math.min(1, set.power) : -1;
+      const bar = this.duo ? panel.charge : this.power;
+      if (charge >= 0 !== panel.charging) bar.hidden = !(panel.charging = charge >= 0);
+      if (charge >= 0) bar.firstElementChild.style.transform = `scaleX(${charge.toFixed(3)})`;
+
+      let mode = "defend";
+      if (p) {
+        if (sim.phase === "setpiece" && set && set.human === i) mode = "restart";
+        else if (sim.held === p.id) mode = "keeper";
+        else if (sim.owner === p.id || (sim.owner < 0 && sim.control === p.team && sim.pass && sim.pass.to === p.id)) mode = "attack";
+      }
+      if (mode !== panel.mode) {
+        panel.mode = mode;
+        const html = hintsFor(mode, this.keys[i], this.duo).map(([key, label]) => `<span><kbd>${key}</kbd>${label}</span>`).join("");
+        (this.duo ? panel.hints : this.hints).innerHTML = html;
+      }
     }
 
     if (this.frame % 3 === 0) this.drawRadar();
@@ -212,7 +260,7 @@ export class Hud {
       g.arc(X(p.x), Z(p.z), 3.1, 0, Math.PI * 2);
       g.fill();
       if (p.human >= 0) {
-        g.strokeStyle = "#ffe14a";
+        g.strokeStyle = MARKERS[p.human % MARKERS.length];
         g.lineWidth = 1.6;
         g.beginPath();
         g.arc(X(p.x), Z(p.z), 5, 0, Math.PI * 2);

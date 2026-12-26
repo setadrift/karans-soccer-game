@@ -55,20 +55,55 @@ export const RIVALS = Object.freeze({
   },
 });
 
-// name, role, speed, shot, dribble, defense, skin, hair colour, hair style, extras
-const RIVAL_PLAYERS = [
-  ["Sunday League Stopper", "G", 4, 2, 4, 7, "#e0b08a", "#3b2a1d", "short", { beard: true }],
-  ["Back Post Bruno", "LB", 5, 3, 4, 6, "#c68b5f", "#17120f", "curly", {}],
-  ["Header Harold", "CB", 4, 3, 3, 8, "#e6bd9b", "#a8552a", "buzz", {}],
-  ["Slide Tackle Sam", "CB", 5, 2, 3, 8, "#7a4b32", "#0f0f0f", "flat", { beard: true }],
-  ["Overlap Omar", "RB", 6, 3, 5, 5, "#a46a45", "#14100d", "tight-curls", {}],
-  ["Pressing Pete", "CM", 6, 5, 6, 6, "#e3b691", "#d7a750", "side-part", {}],
-  ["Box-to-Box Ben", "CDM", 6, 5, 6, 6, "#6b4029", "#0f0f0f", "buzz", {}],
-  ["Tricky Theo", "CAM", 7, 6, 7, 3, "#d9a47a", "#2b1c12", "messy", {}],
-  ["Cutback Kai", "LW", 7, 6, 7, 3, "#c9966b", "#161616", "topknot", {}],
-  ["Poacher Paulo", "ST", 6, 8, 5, 3, "#b87a50", "#15110e", "mohawk", { beard: true }],
-  ["Rocket Ryan", "RW", 8, 6, 6, 3, "#ecc6a6", "#c4642d", "short", {}],
+// What each rival can do, by position: role, speed, shot, dribble, defense. The same for every club;
+// how well they use it is set by the difficulty.
+const RIVAL_RATINGS = [
+  ["G", 4, 2, 4, 7], ["LB", 5, 3, 4, 6], ["CB", 4, 3, 3, 8], ["CB", 5, 2, 3, 8], ["RB", 6, 3, 5, 5], ["CM", 6, 5, 6, 6],
+  ["CDM", 6, 5, 6, 6], ["CAM", 7, 6, 7, 3], ["LW", 7, 6, 7, 3], ["ST", 6, 8, 5, 3], ["RW", 8, 6, 6, 3],
 ];
+
+// Made-up players for each club: name, skin, hair colour, hair style, extras. In the order of the ratings above.
+const RIVAL_PLAYERS = {
+  easy: [
+    ["Sunday League Stopper", "#e0b08a", "#3b2a1d", "short", { beard: true }],
+    ["Back Post Bruno", "#c68b5f", "#17120f", "curly", {}],
+    ["Header Harold", "#e6bd9b", "#a8552a", "buzz", {}],
+    ["Slide Tackle Sam", "#7a4b32", "#0f0f0f", "flat", { beard: true }],
+    ["Overlap Omar", "#a46a45", "#14100d", "tight-curls", {}],
+    ["Pressing Pete", "#e3b691", "#d7a750", "side-part", {}],
+    ["Box-to-Box Ben", "#6b4029", "#0f0f0f", "buzz", {}],
+    ["Tricky Theo", "#d9a47a", "#2b1c12", "messy", {}],
+    ["Cutback Kai", "#c9966b", "#161616", "topknot", {}],
+    ["Poacher Paulo", "#b87a50", "#15110e", "mohawk", { beard: true }],
+    ["Rocket Ryan", "#ecc6a6", "#c4642d", "short", {}],
+  ],
+  medium: [
+    ["Lighthouse Leo", "#d8a67e", "#1c1512", "classic", {}],
+    ["Dockside Dan", "#ecc9aa", "#b9762f", "messy", {}],
+    ["Captain Crane", "#6f4530", "#0e0e0e", "buzz", { beard: true }],
+    ["Iron Ivan", "#e7c2a2", "#d9c07a", "flat", {}],
+    ["Ferry Femi", "#5c3a26", "#0d0d0d", "tight-curls", {}],
+    ["Harbour Hugo", "#c99468", "#2a1b12", "side-part", { beard: true }],
+    ["Tugboat Tariq", "#a8704a", "#141010", "short", { beard: true }],
+    ["Seagull Sami", "#deb08a", "#3a2618", "curly", {}],
+    ["Wavey Wes", "#8a5a3c", "#101010", "headband-curls", { headband: "#e8b923" }],
+    ["Stormy Stefan", "#f0cfb2", "#8c4a22", "mohawk", {}],
+    ["Jetski Jay", "#b57b52", "#17110d", "topknot", {}],
+  ],
+  hard: [
+    ["Sir Savealot", "#e2b48f", "#4a3323", "side-part", { beard: true }],
+    ["Duke Diego", "#c58d62", "#120e0c", "flat", {}],
+    ["Baron Boris", "#efcdb0", "#c9a24e", "classic", {}],
+    ["Count Kofi", "#56351f", "#0c0c0c", "buzz", {}],
+    ["Lord Luca", "#d7a47c", "#241710", "messy", { beard: true }],
+    ["Prince Pablo", "#bb8358", "#16100d", "curly", {}],
+    ["Sir Nico Knight", "#e9c3a3", "#6b3d1e", "short", {}],
+    ["Majestic Malik", "#774a31", "#0f0f0f", "tight-curls", { beard: true }],
+    ["Earl Enzo", "#d2a074", "#1b1411", "topknot", {}],
+    ["King Karim", "#9c6642", "#100d0b", "mohawk", { beard: true }],
+    ["Regal Rafa", "#e5ba95", "#3b2516", "headband-curls", { headband: "#5b2a9d" }],
+  ],
+};
 
 const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
 
@@ -164,13 +199,23 @@ export function buildHomeSquad(cards, captain) {
   });
 }
 
-export function buildRivalSquad() {
-  return RIVAL_PLAYERS.map(([name, , speed, shot, dribble, defense, skin, hair, hairStyle, extra], i) => {
+/**
+ * The rival eleven for a club ("easy" | "medium" | "hard"). Give `mirror` (a home squad) for a friendly
+ * between two people: the rivals then get exactly the same abilities, position for position.
+ */
+export function buildRivalSquad(tier = "easy", mirror = null) {
+  const names = RIVAL_PLAYERS[tier] || RIVAL_PLAYERS.easy;
+  return RIVAL_RATINGS.map(([, speed, shot, dribble, defense], i) => {
+    const [name, skin, hair, hairStyle, extra] = names[i];
     const role = ROLES_433[i].role;
     const card = { id: `rival-${i}`, name, position: role, grade: 82, speed, shot, dribble, defense, portrait: { skin, hair, hairStyle, ...extra } };
     const player = toSquadPlayer(card, i, i === 3 ? 5 : NUMBERS[role], i === 2);
     player.shortName = name;
     player.shirtName = name.split(" ").pop().toUpperCase();
+    if (mirror && mirror[i]) {
+      player.rate = { ...mirror[i].rate };
+      player.grade = mirror[i].grade;
+    }
     return player;
   });
 }

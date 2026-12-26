@@ -139,6 +139,7 @@ export class MatchView {
     this.look = new THREE.Vector3();
     this.width = 1;
     this.height = 1;
+    this.maxPixelRatio = 2; // sharpness is capped here however dense the screen is
     this.time = 0;
     this.close = 0; // how far the camera has moved in on a goalscorer, 0 to 1
     this.closeAt = new THREE.Vector3();
@@ -156,7 +157,7 @@ export class MatchView {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.devicePixelRatio = devicePixelRatio;
-    this.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.setPixelRatio(Math.min(devicePixelRatio, this.maxPixelRatio));
     this.camera.aspect = this.width / this.height;
   }
 
@@ -418,5 +419,7 @@ export class MatchView {
       }
     });
     this.renderer.dispose();
+    // Hand the graphics memory back now: a browser only allows a handful of 3D pictures at once.
+    this.renderer.forceContextLoss();
   }
 }

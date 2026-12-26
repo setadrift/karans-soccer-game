@@ -1,7 +1,7 @@
 // One match on screen: runs the engine at a fixed 120 steps a second, draws it as smoothly as the
 // display allows, and reports the result when the final whistle goes.
 import { Sound } from "./audio/Sound.mjs";
-import { DT, rivalBrain } from "./config.mjs";
+import { DT, TEAMMATE, rivalBrain } from "./config.mjs";
 import { Hud } from "./hud/Hud.mjs";
 import { Input } from "./input/Input.mjs";
 import { MatchSim } from "./sim/MatchSim.mjs";
@@ -10,19 +10,29 @@ import { MatchView } from "./view/MatchView.mjs";
 
 const MAX_STEPS = 10; // per frame; beyond this the match slows down instead of freezing
 
+// Stand-ins for a match shown behind the menus, which nobody plays, hears or needs a display for.
+const NO_HUD = { onEvent() {}, update() {}, setReplay() {}, setMuted() {}, destroy() {} };
+const NO_INPUT = { enabled: false, read: () => [], consumeEdges() {}, destroy() {} };
+
 export class MatchGame {
   /**
    * `stage` is the element to fill. `captain` and `cards` are cards from the collection, `wins` sets how
    * good the rival is, `tier` ("easy" | "medium" | "hard") picks which club they are. `players` is how
    * many people are playing: 1 against the computer, 2 against each other, 0 to just watch.
+   * `friendly` makes the two sides equal, for two people. `attract` is a match to watch behind the menus:
+   * no display, no sound, no controls.
    */
-  constructor(stage, { captain, cards, wins = 0, tier = "easy", players = 1, offside = true, seed, onEnd, onQuit } = {}) {
+  constructor(stage, {
+    captain, cards, wins = 0, tier = "easy", players = 1, offside = true, friendly = false, attract = false, seed, onEnd, onQuit,
+  } = {}) {
     this.stage = stage;
     this.onEnd = onEnd;
     this.onQuit = onQuit;
+    this.attract = attract;
+    if (attract) players = 0;
     const rival = RIVALS[tier] || RIVALS.easy;
     const home = buildHomeSquad(cards, captain);
-    const away = buildRivalSquad();
+    const away = buildRivalSquad(tier, friendly ? home : null);
     // Real heights where we know them, so a small player looks small next to a centre-back.
     const careers = (typeof window !== "undefined" && window.PLAYER_CAREERS) || {};
     for (const player of home) {
@@ -36,7 +46,7 @@ export class MatchGame {
       home: { name: "Bench FC", short: "BEN", kit: HOME_KIT, squad: home },
       away: { ...rival, squad: away },
       humans: [{ team: 0 }, { team: 1 }].slice(0, players),
-      awayBrain: rivalBrain(wins),
+      awayBrain: friendly ? TEAMMATE : rivalBrain(wins),
       offside,
       seed: seed || (Date.now() % 2147483646) + 1,
     });
@@ -46,15 +56,18 @@ export class MatchGame {
     this.canvas.setAttribute("aria-label", "Football match");
     stage.appendChild(this.canvas);
     this.view = new MatchView(this.canvas, this.sim);
-    this.sound = new Sound();
+    if (attract) this.view.maxPixelRatio = 1.25;
+    this.sound = new Sound({ silent: attract });
     const toggleSound = () => this.hud.setMuted(this.sound.toggleMuted());
-    this.hud = new Hud(stage, this.sim, {
-      onResume: () => this.setPaused(false),
-      onQuit: () => this.quit(),
-      onSound: toggleSound,
-      muted: this.sound.muted,
-    });
-    this.input = new Input({ players: Math.max(1, players), onPause: () => this.togglePause(), onMute: toggleSound });
+    this.hud = attract
+      ? NO_HUD
+      : new Hud(stage, this.sim, {
+          onResume: () => this.setPaused(false),
+          onQuit: () => this.quit(),
+          onSound: toggleSound,
+          muted: this.sound.muted,
+        });
+    this.input = attract ? NO_INPUT : new Input({ players: Math.max(1, players), onPause: () => this.togglePause(), onMute: toggleSound });
     this.replaying = false;
 
     this.paused = false;
@@ -72,6 +85,7 @@ export class MatchGame {
     };
     this.onVisibility = () => {
       if (document.hidden && this.sim.phase !== "over") this.setPaused(true);
+      else if (!document.hidden && this.attract) this.setPaused(false); // nobody is there to press Resume
     };
     // Browsers hold sound back until the person has pressed or clicked something.
     this.onGesture = () => this.sound.resume();

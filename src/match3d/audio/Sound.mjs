@@ -13,7 +13,8 @@ const readMuted = () => {
 };
 
 export class Sound {
-  constructor() {
+  /** `silent` makes one that never plays anything, for a match shown behind the menus. */
+  constructor({ silent = false } = {}) {
     this.muted = readMuted();
     this.ctx = null;
     this.cheer = 0.08;
@@ -21,7 +22,7 @@ export class Sound {
     this.swellFade = 1;
     this.nextChant = 14;
     this.lastHit = 0;
-    const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
+    const AC = !silent && typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
     if (!AC) return;
     try {
       this.ctx = new AC({ latencyHint: "interactive" });

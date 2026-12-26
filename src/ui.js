@@ -1,3 +1,8 @@
+// The menus: home, squad, collection, packs and the match screen shell.
+import { careerLine, careerSheet } from "./careerSheet.mjs";
+import { ROLES_433 } from "./match3d/config.mjs";
+import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
+
 (function () {
   // Filled in when the game is built; empty while developing.
   const BUILD_STAMP = typeof __BUILD_STAMP__ !== "undefined" ? __BUILD_STAMP__ : "";
@@ -236,62 +241,149 @@
     `;
   }
 
+
+  const data = () => window.GAME_DATA;
+  const careerOf = (id) => (window.PLAYER_CAREERS || {})[id] || null;
+  const ROLE_ORDER = ROLES_433.map((slot) => slot.role);
+
+  // ---------------------------------------------------------------- cards
+
+  function attributes(player) {
+    const cell = (value, label) => `<span><b>${escapeHtml(value)}</b>${label}</span>`;
+    return `<span class="card-attrs">${cell(player.speed, "SPD")}${cell(player.shot, "SHO")}${cell(player.dribble, "DRI")}${cell(player.defense, "DEF")}</span>`;
+  }
+
+  /**
+   * One collectible card, with a button under it that opens the player's real career record.
+   * Options: `locked` (not yet won from a pack), `selectable` + `selected` (choosing a captain),
+   * `tag` (a short note such as "Starts · LW"), `career: false` to leave the button off.
+   */
   function playerCard(player, options = {}) {
-    const locked = options.locked;
-    const selectable = options.selectable;
-    const selected = options.selected;
-    const classes = [
-      "player-card",
-      rarityClass(player.rarity),
-      locked ? "is-locked" : "",
-      selected ? "is-selected" : "",
-      selectable ? "is-selectable" : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-
-    if (locked) {
-      const lockedGrade = player.grade || "??";
-      const lockedPosition = player.position || "??";
-      return `
-        <article class="${classes}">
-          <div class="grade-slab">
-            <strong>${escapeHtml(lockedGrade)}</strong>
-            <span>${escapeHtml(lockedPosition)}</span>
-          </div>
-          <div class="portrait-frame">
-            ${headshotSvg(player, true)}
-          </div>
-          <div class="name-strip">
-            <h3>${escapeHtml(player.name)}</h3>
-          </div>
-        </article>
-      `;
-    }
-
-    const buttonAttrs = selectable
-      ? `type="button" data-action="select-player" data-player-id="${player.id}"`
-      : "";
-    const tag = selectable ? "button" : "article";
-    const selectedText = selected ? `<span class="selected-tag">Captain</span>` : "";
+    const { locked = false, selectable = false, selected = false, tag = "", career = true } = options;
+    const classes = ["player-card", rarityClass(player.rarity), locked ? "is-locked" : "", selected ? "is-selected" : ""].filter(Boolean).join(" ");
     const grade = player.grade || Math.round((player.speed + player.shot + player.dribble + player.defense) * 2.5);
-    const position = player.position || "ST";
+    const flag = selected ? `<span class="card-flag">Captain${tag ? ` · ${escapeHtml(tag)}` : ""}</span>` : tag ? `<span class="card-flag is-quiet">${escapeHtml(tag)}</span>` : "";
+    const body = `
+      <span class="card-top" aria-label="${escapeHtml(grade)} rated ${escapeHtml(player.position || "ST")}"><b>${escapeHtml(grade)}</b><i>${escapeHtml(player.position || "ST")}</i></span>
+      <span class="card-photo">${locked ? headshotSvg(player, true) : playerPhoto(player)}</span>
+      <span class="card-name">${escapeHtml(player.name)}</span>
+      ${locked ? `<span class="card-locked">In a pack somewhere</span>` : attributes(player)}
+      <span class="card-career">${escapeHtml(careerLine(player, careerOf(player.id)))}</span>
+      ${flag}`;
+    const main =
+      selectable && !locked
+        ? `<button class="${classes}" type="button" data-action="select-player" data-player-id="${escapeHtml(player.id)}" aria-pressed="${selected}">${body}</button>`
+        : `<article class="${classes}">${body}</article>`;
+    const more = career
+      ? `<button class="card-more" type="button" data-action="career" data-player-id="${escapeHtml(player.id)}">Career stats</button>`
+      : "";
+    return `<div class="card-slot">${main}${more}</div>`;
+  }
 
+  function specialCard(card, locked = false) {
     return `
-      <${tag} class="${classes}" ${buttonAttrs}>
-        <div class="grade-slab" aria-label="${grade} overall grade">
-          <strong>${grade}</strong>
-          <span>${escapeHtml(position)}</span>
-        </div>
-        <div class="portrait-frame">
-          ${playerPhoto(player)}
-        </div>
-        <div class="name-strip">
-          <h3>${escapeHtml(player.name)}</h3>
-          ${selectedText}
-        </div>
-      </${tag}>
+      <article class="special-card ${locked ? "is-locked" : ""}">
+        <span>${escapeHtml(card.type)}</span>
+        <strong>${locked ? "Locked special" : escapeHtml(card.name)}</strong>
+        <p>${locked ? "Open Special Packs to reveal this card." : escapeHtml(card.bonus)}</p>
+      </article>
     `;
+  }
+
+  // ---------------------------------------------------------------- the career sheet
+
+  function closeCareer() {
+    const open = document.querySelector("dialog.sheet");
+    if (open) open.remove();
+  }
+
+  /** Open a player's real career record over the page. */
+  function openCareer(app, playerId) {
+    closeCareer();
+    const player = data().allPlayers.find((p) => p.id === playerId);
+    if (!player) return;
+    const locked = !app.isUnlocked(player.id);
+    const dialog = document.createElement("dialog");
+    dialog.className = `sheet ${rarityClass(player.rarity)}`;
+    dialog.setAttribute("aria-labelledby", "sheet-title");
+    dialog.innerHTML = `
+      <div class="sheet-body">
+        <button class="sheet-close" type="button" data-close>Close</button>
+        ${careerSheet(player, careerOf(player.id), {
+          photo: locked ? headshotSvg(player, true) : playerPhoto(player),
+          asOf: window.PLAYER_CAREERS_AS_OF || "",
+          today: new Date().toISOString().slice(0, 10),
+        })}
+      </div>`;
+    // A click on the dimmed page behind the sheet lands on the dialog itself.
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog || event.target.closest("[data-close]")) dialog.close();
+    });
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
+
+  // ---------------------------------------------------------------- the match playing behind the home screen
+
+  let backdrop = null;
+
+  function startBackdrop(app) {
+    if (backdrop) return;
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const host = document.createElement("div");
+    host.id = "backdrop";
+    host.setAttribute("aria-hidden", "true");
+    document.body.prepend(host);
+    const entry = { host, game: null };
+    backdrop = entry;
+    window.__backdrop = entry;
+    const begin = (MatchGame) => {
+      if (backdrop !== entry) return;
+      if (entry.game) entry.game.destroy();
+      entry.game = new MatchGame(host, {
+        attract: true,
+        captain: app.getSelectedPlayer(),
+        cards: data().allPlayers.filter((player) => app.isUnlocked(player.id)),
+        tier: app.getDifficultyTier().id,
+        onEnd: () => setTimeout(() => begin(MatchGame), 1500),
+      });
+      host.classList.add("is-live");
+    };
+    import("./match3d/MatchGame.mjs")
+      .then(({ MatchGame }) => begin(MatchGame))
+      .catch((error) => console.warn("The match behind the menu could not start.", error));
+  }
+
+  function stopBackdrop() {
+    if (!backdrop) return;
+    if (backdrop.game) backdrop.game.destroy();
+    backdrop.host.remove();
+    backdrop = null;
+    window.__backdrop = null;
+  }
+
+  // ---------------------------------------------------------------- shared pieces
+
+  function topBar(app) {
+    const screen = app.state.screen;
+    const packs = app.getPackCount();
+    const tab = (action, label, on) =>
+      `<button class="tab ${on ? "is-current" : ""}" type="button" data-action="${action}" ${on ? 'aria-current="page"' : ""}>${label}</button>`;
+    return `
+      <header class="topbar">
+        <button class="brand" type="button" data-action="start"><i class="brand-ball" aria-hidden="true"></i>Bench to Ballon d'Or</button>
+        <nav class="tabs" aria-label="Main">
+          ${tab("start", "Home", screen === "start")}
+          ${tab("lineup", "Squad", screen === "lineup")}
+          ${tab("collection", "Collection", screen === "collection")}
+          ${tab("packs", `Packs${packs ? ` <b class="tab-count">${packs}</b>` : ""}`, screen === "pack")}
+        </nav>
+        <div class="wallet">
+          <span><b>${app.state.coins}</b> coins</span>
+          <span><b>${app.state.wins}</b> wins</span>
+        </div>
+      </header>`;
   }
 
   function pageHeader(title, copy, actions = "") {
@@ -312,37 +404,35 @@
       .join("");
   }
 
+  function meter(done, total) {
+    const share = total > 0 ? Math.round((done / total) * 100) : 0;
+    return `<span class="meter" aria-hidden="true"><i style="width:${share}%"></i></span>`;
+  }
+
   function draftPicker(app) {
     return `
-      <div class="draft-picker">
-        <span class="mini-label">Choose draft</span>
-        <div class="draft-options">
-          ${window.GAME_DATA.drafts
-            .map((draft) => {
-              const cards = draft.ids.length;
-              const unlocked = draft.ids.filter((id) => app.isUnlocked(id)).length;
-              return `
-                <button
-                  class="draft-option ${draft.name === app.state.selectedDraft ? "is-selected" : ""}"
-                  type="button"
-                  data-action="select-draft"
-                  data-draft-name="${escapeHtml(draft.name)}"
-                >
-                  <strong>${escapeHtml(draft.name)}</strong>
-                  <span>${unlocked} / ${cards} cards</span>
-                </button>
-              `;
-            })
-            .join("")}
-        </div>
-      </div>
-    `;
+      <div class="draft-options">
+        ${data().drafts
+          .map((draft) => {
+            const cards = draft.ids.length;
+            const unlocked = draft.ids.filter((id) => app.isUnlocked(id)).length;
+            const on = draft.name === app.state.selectedDraft;
+            return `
+              <button class="draft-option ${on ? "is-selected" : ""}" type="button" data-action="select-draft"
+                data-draft-name="${escapeHtml(draft.name)}" aria-pressed="${on}">
+                <strong>${escapeHtml(draft.name)}</strong>
+                <span>${unlocked} / ${cards} cards</span>
+                ${meter(unlocked, cards)}
+              </button>`;
+          })
+          .join("")}
+      </div>`;
   }
 
   function packShop(app) {
     return `
       <div class="pack-shop">
-        ${window.GAME_DATA.packTypes
+        ${data().packTypes
           .map(
             (packType) => `
               <div class="pack-shop-item">
@@ -350,122 +440,138 @@
                   <strong>${escapeHtml(packType.name)}</strong>
                   <span>${escapeHtml(packType.description)}</span>
                 </div>
-                <button
-                  class="secondary-btn"
-                  type="button"
-                  data-action="buy-pack"
-                  data-pack-type="${escapeHtml(packType.id)}"
-                  ${app.state.coins < packType.cost ? "disabled" : ""}
-                >
+                <button class="secondary-btn" type="button" data-action="buy-pack" data-pack-type="${escapeHtml(packType.id)}"
+                  ${app.state.coins < packType.cost ? "disabled" : ""}>
                   ${packType.cost} coins
                 </button>
-              </div>
-            `,
+              </div>`,
           )
           .join("")}
-      </div>
-    `;
+      </div>`;
   }
 
-  function specialCard(card, locked = false) {
-    return `
-      <article class="special-card ${locked ? "is-locked" : ""}">
-        <span>${escapeHtml(card.type)}</span>
-        <strong>${locked ? "Locked special" : escapeHtml(card.name)}</strong>
-        <p>${locked ? "Open Special Packs to reveal this card." : escapeHtml(card.bonus)}</p>
-      </article>
-    `;
+  function kitSwatch(kit) {
+    const second = kit.pattern === "plain" ? kit.shirt : kit.patternColor;
+    return `<i class="kit" style="--a:${kit.shirt};--b:${second}" aria-hidden="true"></i>`;
   }
+
+  function versus(app) {
+    const rival = RIVALS[app.getDifficultyTier().id] || RIVALS.easy;
+    return `
+      <div class="versus">
+        <span>${kitSwatch(HOME_KIT)}Bench FC</span>
+        <b>v</b>
+        <span>${kitSwatch(rival.kit)}${escapeHtml(rival.name)}</span>
+      </div>`;
+  }
+
+  /** What to do with your winnings: shown on the squad screen when there is something to open or buy. */
+  function news(app) {
+    const packs = app.getPackCount();
+    const cheapest = Math.min(...data().packTypes.map((pack) => pack.cost));
+    const milestone = app.state.lastMilestone ? `<strong>${escapeHtml(app.state.lastMilestone)}</strong>` : "";
+    let line = "";
+    if (packs > 0) line = `${packs === 1 ? "A pack is" : `${packs} packs are`} waiting to be opened.`;
+    else if (app.state.coins >= cheapest && !app.isCollectionComplete()) line = `You have ${app.state.coins} coins: enough for a pack.`;
+    if (!milestone && !line) return "";
+    return `
+      <div class="news">
+        <div>${milestone}${line ? `<span>${line}</span>` : ""}</div>
+        ${line ? `<button class="secondary-btn" type="button" data-action="packs">${packs > 0 ? "Open packs" : "Go to the pack shop"}</button>` : ""}
+      </div>`;
+  }
+
+  // ---------------------------------------------------------------- screens
 
   function renderStart(app) {
     const unlockedCount = app.getUnlockedLegendCount();
-    const legendTotal = window.GAME_DATA.legendCards.length;
+    const legendTotal = data().legendCards.length;
     const difficulty = app.getDifficultyTier();
-    const packCount = app.getPackCount();
+    const packs = app.getPackCount();
     app.root.innerHTML = `
-      <section class="start-screen">
-        <div class="hero-field">
-          <div class="hero-player hero-player-left">BB</div>
-          <div class="hero-ball"></div>
-          <div class="hero-player hero-player-right">MB</div>
-        </div>
-        <div class="start-panel">
-          <p class="game-label">Pick a draft, win coins, buy packs</p>
+      ${topBar(app)}
+      <section class="home">
+        <div class="home-hero">
+          <p class="game-label">Win matches · open packs · collect legends</p>
           <h1>Bench to Ballon d'Or</h1>
-          <p class="lead">Choose the draft you want to chase before your first match, then use match coins to buy player packs and special packs.</p>
-          <div class="score-strip">
-            <span><strong>${unlockedCount}</strong> / ${legendTotal} legends</span>
-            <span><strong>${app.state.coins}</strong> coins</span>
-            <span><strong>${packCount}</strong> packs</span>
-            <span><strong>${app.state.wins}</strong> wins</span>
-          </div>
-          ${draftPicker(app)}
-          <div class="progress-panel difficulty-${difficulty.id}">
-            <div>
-              <span class="mini-label">Difficulty</span>
-              <strong>${escapeHtml(difficulty.label)}</strong>
-              <p>${escapeHtml(difficulty.description)}</p>
-            </div>
-            <div>
-              <span class="mini-label">Milestone</span>
-              <strong>${escapeHtml(app.getNextMilestone())}</strong>
-            </div>
-          </div>
-          ${packShop(app)}
+          <p class="lead">You start with fourteen of the unluckiest players ever to sit on a bench. Beat the rival, earn coins, and open packs until the legends are yours.</p>
           <div class="button-row">
-            <button class="primary-btn" type="button" data-action="play">Play</button>
-            <button class="secondary-btn" type="button" data-action="collection">Collection</button>
+            <button class="primary-btn is-big" type="button" data-action="play">Play</button>
+            <button class="ghost-btn is-big" type="button" data-action="start-friendly">2 players</button>
+          </div>
+          <div class="next-match difficulty-${difficulty.id}">
+            <span class="mini-label">Next match · ${escapeHtml(difficulty.label)}</span>
+            ${versus(app)}
+            <p>${escapeHtml(difficulty.description)}</p>
+            <p class="milestone">${escapeHtml(app.getNextMilestone())}</p>
           </div>
         </div>
+        <aside class="home-side">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Legends</h2>
+              <span><b>${unlockedCount}</b> / ${legendTotal} collected</span>
+            </div>
+            ${meter(unlockedCount, legendTotal)}
+            <p class="panel-note">Pick the draft your Target Draft Packs pull from.</p>
+            ${draftPicker(app)}
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Pack shop</h2>
+              ${packs ? `<button class="link-btn" type="button" data-action="packs">Open ${packs} waiting</button>` : `<span><b>${app.state.coins}</b> coins to spend</span>`}
+            </div>
+            ${packShop(app)}
+          </div>
+        </aside>
       </section>
     `;
   }
 
   function renderLineup(app) {
-    const selectedPlayer = app.getSelectedPlayer();
+    const captain = app.getSelectedPlayer();
     const difficulty = app.getDifficultyTier();
-    const packCount = app.getPackCount();
-    const availablePlayers = window.GAME_DATA.allPlayers.filter((player) =>
-      app.isUnlocked(player.id),
-    );
+    const rival = RIVALS[difficulty.id] || RIVALS.easy;
+    const available = data().allPlayers.filter((player) => app.isUnlocked(player.id));
+    // Who actually starts: the captain, then the best of the other cards, position by position.
+    const eleven = buildHomeSquad(available, captain);
+    const roleOf = new Map(eleven.map((player) => [player.cardId, player.role]));
+    const order = (player) => (roleOf.has(player.id) ? ROLE_ORDER.indexOf(roleOf.get(player.id)) : 100 - (player.grade || 0) / 1000);
+    const sorted = [...available].sort((a, b) => order(a) - order(b));
+    const offside = app.state.offside !== false;
 
     app.root.innerHTML = `
+      ${topBar(app)}
       <section class="screen">
         ${pageHeader(
           "Pick your captain",
-          "Choose one unlocked player to control. The rest of your unlocked cards fill out the 11v11 squad.",
-          `<button class="secondary-btn" type="button" data-action="start">Back</button>`,
+          "Your captain always starts. The best of your other cards fill the rest of the eleven, and you control whoever is nearest the ball.",
         )}
-        <div class="lineup-summary">
-          <div>
-            <span class="mini-label">Selected</span>
-            <strong>${escapeHtml(selectedPlayer.name)}</strong>
+        <div class="match-bar">
+          <div class="match-bar-info">
+            <span class="mini-label">Next match · ${escapeHtml(difficulty.label)}</span>
+            <div class="versus">
+              <span>${kitSwatch(HOME_KIT)}Bench FC</span>
+              <b>v</b>
+              <span>${kitSwatch(rival.kit)}${escapeHtml(rival.name)}</span>
+            </div>
+            <span class="match-bar-note">Captain: <b>${escapeHtml(captain.name)}</b> · ${escapeHtml(app.getNextMilestone())}</span>
           </div>
-          <div>
-            <span class="mini-label">Difficulty</span>
-            <strong>${escapeHtml(difficulty.label)}</strong>
+          <div class="match-bar-actions">
+            <button class="toggle ${offside ? "is-on" : ""}" type="button" data-action="toggle-offside" aria-pressed="${offside}"
+              title="Turn the offside rule on or off">Offside rule: ${offside ? "on" : "off"}</button>
+            <button class="ghost-btn" type="button" data-action="start-friendly" title="Two people on one keyboard. Equal teams. No coins or wins change.">2-player friendly</button>
+            <button class="primary-btn is-big" type="button" data-action="start-match">Start Match</button>
           </div>
-          <div>
-            <span class="mini-label">Progress</span>
-            <strong>${escapeHtml(app.getNextMilestone())}</strong>
-          </div>
-          <div>
-            <span class="mini-label">Draft target</span>
-            <strong>${escapeHtml(app.state.selectedDraft)}</strong>
-          </div>
-          <button class="primary-btn" type="button" data-action="start-match">Start Match</button>
         </div>
-        <div class="economy-row">
-          <span>${packCount} unopened pack(s)</span>
-          <span>${app.state.coins} coins</span>
-          <button class="secondary-btn" type="button" data-action="start">Change draft</button>
-        </div>
+        ${news(app)}
         <div class="card-grid">
-          ${availablePlayers
+          ${sorted
             .map((player) =>
               playerCard(player, {
                 selectable: true,
                 selected: player.id === app.state.selectedPlayerId,
+                tag: roleOf.has(player.id) ? `Starts · ${roleOf.get(player.id)}` : "",
               }),
             )
             .join("")}
@@ -476,59 +582,48 @@
 
   function renderCollection(app) {
     const unlockedCount = app.getUnlockedLegendCount();
-    const legendTotal = window.GAME_DATA.legendCards.length;
-    const specialUnlockedCount = window.GAME_DATA.specialCards.filter((card) =>
-      app.isSpecialUnlocked(card.id),
-    ).length;
-    const packCount = app.getPackCount();
+    const legendTotal = data().legendCards.length;
+    const specialUnlocked = data().specialCards.filter((card) => app.isSpecialUnlocked(card.id)).length;
     const complete = app.isCollectionComplete();
     app.root.innerHTML = `
+      ${topBar(app)}
       <section class="screen">
-        ${pageHeader(
-          "Legend collection",
-          `Legends unlocked: ${unlockedCount} / ${legendTotal}`,
-          `<button class="secondary-btn" type="button" data-action="start">Back</button>`,
-        )}
-        <div class="collection-toolbar">
-          <span>${packCount} unopened packs</span>
-          <span>${app.state.coins} coins</span>
-          <span>${specialUnlockedCount} / ${window.GAME_DATA.specialCards.length} special cards</span>
-          <button class="danger-btn" type="button" data-action="reset-save">Reset Save</button>
-        </div>
-        ${packShop(app)}
+        ${pageHeader("Collection", `${unlockedCount} of ${legendTotal} legends collected. Every card has the player's real career record: press Career stats.`)}
         ${
           complete
-            ? `
-              <div class="complete-banner">
-                <strong>Collection complete</strong>
-                <span>All ${legendTotal} legends are unlocked. Keep playing for coins, packs, and bragging rights.</span>
-              </div>
-            `
-            : `
-              <div class="progress-panel">
-                <div>
-                  <span class="mini-label">Next</span>
-                  <strong>${escapeHtml(app.getNextMilestone())}</strong>
-                </div>
-              </div>
-            `
+            ? `<div class="complete-banner"><strong>Collection complete</strong><span>All ${legendTotal} legends are yours. Keep playing for coins and bragging rights.</span></div>`
+            : ""
         }
-        <div class="card-grid">
-          ${window.GAME_DATA.legendCards
-            .map((player) =>
-              playerCard(player, {
-                locked: !app.isUnlocked(player.id),
-              }),
-            )
-            .join("")}
-        </div>
+        ${data()
+          .drafts.map((draft) => {
+            const cards = draft.ids.map((id) => data().getPlayerById(id));
+            const have = cards.filter((card) => app.isUnlocked(card.id)).length;
+            return `
+              <div class="collection-section">
+                <div class="panel-head">
+                  <h2>${escapeHtml(draft.name)}</h2>
+                  <span><b>${have}</b> / ${cards.length}</span>
+                </div>
+                <div class="card-grid">
+                  ${cards.map((card) => playerCard(card, { locked: !app.isUnlocked(card.id) })).join("")}
+                </div>
+              </div>`;
+          })
+          .join("")}
         <div class="collection-section">
-          <h2>Special cards</h2>
+          <div class="panel-head">
+            <h2>Special cards</h2>
+            <span><b>${specialUnlocked}</b> / ${data().specialCards.length}</span>
+          </div>
           <div class="special-grid">
-            ${window.GAME_DATA.specialCards
-              .map((card) => specialCard(card, !app.isSpecialUnlocked(card.id)))
+            ${data()
+              .specialCards.map((card) => specialCard(card, !app.isSpecialUnlocked(card.id)))
               .join("")}
           </div>
+        </div>
+        <div class="danger-zone">
+          <span>Start again from nothing: this wipes your cards, coins, wins and losses.</span>
+          <button class="danger-btn" type="button" data-action="reset-save">Reset Save</button>
         </div>
       </section>
     `;
@@ -536,77 +631,82 @@
 
   function renderPack(app) {
     const result = app.state.lastPackResult;
-    const resultPlayer = result && result.playerId ? window.GAME_DATA.getPlayerById(result.playerId) : null;
-    const resultSpecial = result && result.specialCardId ? window.GAME_DATA.getSpecialCardById(result.specialCardId) : null;
+    const resultPlayer = result && result.playerId ? data().getPlayerById(result.playerId) : null;
+    const resultSpecial = result && result.specialCardId ? data().getSpecialCardById(result.specialCardId) : null;
     const packCount = app.getPackCount();
-    const nextPackType = app.state.packQueue[0]
-      ? window.GAME_DATA.getPackTypeById(app.state.packQueue[0])
-      : null;
-    const resultPackType = result && result.packTypeId ? window.GAME_DATA.getPackTypeById(result.packTypeId) : null;
+    const nextPackType = app.state.packQueue[0] ? data().getPackTypeById(app.state.packQueue[0]) : null;
+    const resultPackType = result && result.packTypeId ? data().getPackTypeById(result.packTypeId) : null;
     const packTitle = resultPackType ? resultPackType.name : nextPackType ? nextPackType.name : "Pack";
-    const confetti = confettiMarkup();
+    const opened = Boolean(result && result.type && result.type !== "empty");
+    const waiting = packCount === 1 ? "1 pack is waiting" : `${packCount} packs are waiting`;
+    const again = packCount > 0 ? `<button class="secondary-btn" type="button" data-action="open-pack">Open the next pack</button>` : "";
+    const done = (strong, text) => `<div class="complete-banner"><strong>${strong}</strong><span>${text}</span></div>`;
+
+    let reveal = "";
+    if (resultPlayer) {
+      reveal = `
+        <div class="confetti" aria-hidden="true">${confettiMarkup()}</div>
+        <p class="game-label">New card unlocked!</p>
+        ${app.state.lastMilestone ? `<div class="milestone-callout">${escapeHtml(app.state.lastMilestone)}</div>` : ""}
+        ${playerCard(resultPlayer)}
+        ${result.complete ? done("Collection complete", `All ${data().legendCards.length} legends are now yours.`) : ""}
+        <div class="button-row">
+          <button class="primary-btn" type="button" data-action="use-player" data-player-id="${escapeHtml(resultPlayer.id)}">Make captain</button>
+          ${again}
+        </div>`;
+    } else if (resultSpecial) {
+      reveal = `
+        <div class="confetti" aria-hidden="true">${confettiMarkup()}</div>
+        <p class="game-label">Special card unlocked!</p>
+        ${specialCard(resultSpecial)}
+        ${result.complete ? done("Special set complete", "All special cards are now yours.") : ""}
+        <div class="button-row">
+          <button class="primary-btn" type="button" data-action="collection">View collection</button>
+          ${again}
+        </div>`;
+    } else if (result && result.type === "complete") {
+      reveal = `
+        <p class="game-label">Collection complete</p>
+        <h2>You already have every legend, so here are 50 coins instead.</h2>
+        <div class="button-row"><button class="primary-btn" type="button" data-action="lineup">Back to squad</button>${again}</div>`;
+    } else if (result && result.type === "special-complete") {
+      reveal = `
+        <p class="game-label">Special set complete</p>
+        <h2>You already have every special card, so here are 75 coins instead.</h2>
+        <div class="button-row"><button class="primary-btn" type="button" data-action="collection">View collection</button>${again}</div>`;
+    } else if (packCount > 0) {
+      reveal = `
+        <h2>Ready?</h2>
+        <p class="pack-note">${waiting}. Next up: ${escapeHtml(nextPackType.name)}.</p>
+        <button class="primary-btn is-big" type="button" data-action="open-pack">Open Pack</button>`;
+    }
 
     app.root.innerHTML = `
-      <section class="screen pack-screen ${result ? "has-reveal" : ""}">
+      ${topBar(app)}
+      <section class="screen pack-screen ${opened ? "has-reveal" : ""}">
         ${pageHeader(
-          "Open your pack",
-          packCount > 0
-            ? `${nextPackType.name} is waiting. Open it now.`
-            : "No packs waiting right now. Buy one with coins from matches.",
-          `<button class="secondary-btn" type="button" data-action="lineup">Lineup</button>`,
+          "Packs",
+          opened
+            ? `You opened a ${packTitle}.`
+            : packCount > 0
+              ? `${waiting}.`
+              : "No packs waiting. Buy one with the coins you win in matches.",
         )}
         <div class="pack-layout">
-          <div class="pack-visual ${result ? "is-open" : ""}">
+          <div class="pack-visual ${opened ? "is-open" : ""}">
             <div class="pack-shine"></div>
             <strong>BTB</strong>
             <span>${escapeHtml(packTitle)}</span>
           </div>
           <div class="pack-result">
-            ${resultPlayer || resultSpecial ? `<div class="confetti" aria-hidden="true">${confetti}</div>` : ""}
-            ${
-              resultPlayer
-                ? `
-                  <p class="game-label">New card unlocked!</p>
-                  ${app.state.lastMilestone ? `<div class="milestone-callout">${escapeHtml(app.state.lastMilestone)}</div>` : ""}
-                  ${playerCard(resultPlayer)}
-                  ${
-                    result.complete
-                      ? `<div class="complete-banner compact"><strong>Collection complete</strong><span>All ${window.GAME_DATA.legendCards.length} legends are now unlocked.</span></div>`
-                      : ""
-                  }
-                  <button class="primary-btn" type="button" data-action="lineup">Use this player</button>
-                `
-                : resultSpecial
-                  ? `
-                    <p class="game-label">Special card unlocked!</p>
-                    ${specialCard(resultSpecial)}
-                    ${
-                      result.complete
-                        ? `<div class="complete-banner compact"><strong>Special set complete</strong><span>All special cards are now unlocked.</span></div>`
-                        : ""
-                    }
-                    <button class="primary-btn" type="button" data-action="collection">View collection</button>
-                  `
-                : result && result.type === "complete"
-                  ? `
-                    <p class="game-label">Collection complete</p>
-                    <h2>All legends unlocked. +50 coins</h2>
-                    <button class="primary-btn" type="button" data-action="lineup">Back to lineup</button>
-                  `
-                  : result && result.type === "special-complete"
-                    ? `
-                      <p class="game-label">Special set complete</p>
-                      <h2>All special cards unlocked. +75 coins</h2>
-                      <button class="primary-btn" type="button" data-action="collection">View collection</button>
-                    `
-                  : `
-                    <h2>Ready?</h2>
-                    <p>Open the next pack to add a player or special card to your collection.</p>
-                    <p class="pack-note">${packCount} pack(s) waiting. ${app.state.coins} coins.</p>
-                    <button class="primary-btn" type="button" data-action="open-pack" ${packCount < 1 ? "disabled" : ""}>Open Pack</button>
-                    ${packShop(app)}
-                  `
-            }
+            ${reveal}
+            <div class="pack-buy">
+              <div class="panel-head">
+                <h2>Pack shop</h2>
+                <span><b>${app.state.coins}</b> coins to spend</span>
+              </div>
+              ${packShop(app)}
+            </div>
           </div>
         </div>
       </section>
@@ -616,10 +716,11 @@
   function renderMatch(app) {
     const selectedPlayer = app.getSelectedPlayer();
     const difficulty = app.getDifficultyTier();
+    const friendly = app.matchMode === "friendly";
 
     app.root.innerHTML = `
       <section class="match-screen m3d-screen">
-        <div class="field-wrap m3d-stage" id="match-stage">
+        <div class="m3d-stage" id="match-stage">
           <div id="match-result" class="match-result" aria-live="polite"></div>
           <div class="touch-controls" aria-label="Touch controls">
             <div class="touch-stick" data-touch-stick aria-label="Move">
@@ -641,43 +742,41 @@
     const stage = app.root.querySelector("#match-stage");
     const resultOverlay = app.root.querySelector("#match-result");
 
-    const gameOptions = {
-      wins: app.state.wins,
-      unlockedPlayers: window.GAME_DATA.allPlayers.filter((player) => app.isUnlocked(player.id)),
-      onEnd(result) {
-        const { home, away } = result.stats;
-        const share = Math.round(home.possessionShare * 100);
-        const minute = (goal) => (goal.minute.extra ? `${goal.minute.base}+${goal.minute.extra}'` : `${goal.minute.base}'`);
-        const goals = result.goals
-          .map(
-            (goal) =>
-              `<li class="${goal.team === 0 ? "for" : "against"}">${escapeHtml(goal.name)}${goal.own ? " (own goal)" : ""} <span>${minute(goal)}</span></li>`,
-          )
-          .join("");
-        app.pendingMatchResult = result;
-        resultOverlay.classList.add("is-visible");
-        resultOverlay.innerHTML = `
-          <div class="result-panel">
-            ${result.won ? `<div class="confetti match-confetti" aria-hidden="true">${confettiMarkup()}</div>` : ""}
-            <p class="game-label">${result.won ? "Match won" : "Match lost"}</p>
-            <h2>${result.playerScore} - ${result.aiScore}</h2>
-            <p class="result-teams">${escapeHtml(result.teams[0])} v ${escapeHtml(result.teams[1])}</p>
-            ${goals ? `<ul class="result-goals" aria-label="Goals">${goals}</ul>` : ""}
-            <div class="match-stat-grid" aria-label="Match stats">
-              <span>Shots <strong>${home.shots} - ${away.shots}</strong></span>
-              <span>On target <strong>${home.onTarget} - ${away.onTarget}</strong></span>
-              <span>Passes <strong>${home.passesCompleted}/${home.passes} - ${away.passesCompleted}/${away.passes}</strong></span>
-              <span>Tackles won <strong>${home.tacklesWon} - ${away.tacklesWon}</strong></span>
-              <span>Saves <strong>${home.saves} - ${away.saves}</strong></span>
-              <span>Possession <strong>${share}% - ${100 - share}%</strong></span>
-            </div>
-            <p>${result.won ? "You earned 125 coins." : "You earned 10 coins."}</p>
-            <button class="primary-btn" type="button" data-action="finish-match">
-              Back to lineup
-            </button>
+    const onEnd = (result) => {
+      const { home, away } = result.stats;
+      const share = Math.round(home.possessionShare * 100);
+      const minute = (goal) => (goal.minute.extra ? `${goal.minute.base}+${goal.minute.extra}'` : `${goal.minute.base}'`);
+      const goals = result.goals
+        .map(
+          (goal) =>
+            `<li class="${goal.team === 0 ? "for" : "against"}">${escapeHtml(goal.name)}${goal.own ? " (own goal)" : ""} <span>${minute(goal)}</span></li>`,
+        )
+        .join("");
+      // A friendly changes nothing in the save, so it is never handed to finishMatch.
+      app.pendingMatchResult = friendly ? null : result;
+      app.friendlyOver = friendly;
+      const heading = friendly ? `${result.won ? "Player 1" : "Player 2"} wins` : result.won ? "Match won" : "Match lost";
+      const reward = friendly ? "A friendly: no coins or wins change." : result.won ? "You earned 125 coins." : "You earned 10 coins.";
+      resultOverlay.classList.add("is-visible");
+      resultOverlay.innerHTML = `
+        <div class="result-panel">
+          ${result.won || friendly ? `<div class="confetti match-confetti" aria-hidden="true">${confettiMarkup()}</div>` : ""}
+          <p class="game-label">${heading}</p>
+          <h2>${result.playerScore} - ${result.aiScore}</h2>
+          <p class="result-teams">${escapeHtml(result.teams[0])} v ${escapeHtml(result.teams[1])}</p>
+          ${goals ? `<ul class="result-goals ${friendly ? "is-friendly" : ""}" aria-label="Goals">${goals}</ul>` : ""}
+          <div class="match-stat-grid" aria-label="Match stats">
+            <span>Shots <strong>${home.shots} - ${away.shots}</strong></span>
+            <span>On target <strong>${home.onTarget} - ${away.onTarget}</strong></span>
+            <span>Passes <strong>${home.passesCompleted}/${home.passes} - ${away.passesCompleted}/${away.passes}</strong></span>
+            <span>Tackles won <strong>${home.tacklesWon} - ${away.tacklesWon}</strong></span>
+            <span>Saves <strong>${home.saves} - ${away.saves}</strong></span>
+            <span>Possession <strong>${share}% - ${100 - share}%</strong></span>
           </div>
-        `;
-      },
+          <p>${reward}</p>
+          <button class="primary-btn is-big" type="button" data-action="${friendly ? "lineup" : "finish-match"}">Continue</button>
+        </div>
+      `;
     };
 
     import("./match3d/MatchGame.mjs")
@@ -685,10 +784,13 @@
         if (!app.root.contains(stage)) return;
         app.currentGame = new MatchGame(stage, {
           captain: selectedPlayer,
-          cards: gameOptions.unlockedPlayers,
-          wins: gameOptions.wins,
+          cards: data().allPlayers.filter((player) => app.isUnlocked(player.id)),
+          wins: app.state.wins,
           tier: difficulty.id,
-          onEnd: gameOptions.onEnd,
+          players: friendly ? 2 : 1,
+          friendly,
+          offside: app.state.offside !== false,
+          onEnd,
           onQuit: () => app.setScreen("lineup"),
         });
         window.__game = app.currentGame;
@@ -698,14 +800,18 @@
         console.error("The match could not start.", error);
         stage.insertAdjacentHTML(
           "beforeend",
-          `<div class="match-result is-visible"><div class="result-panel"><h2>The match could not start</h2><p>${escapeHtml(error && error.message ? error.message : error)}</p><button class="primary-btn" type="button" data-action="lineup">Back to lineup</button></div></div>`,
+          `<div class="match-result is-visible"><div class="result-panel"><h2>The match could not start</h2><p>${escapeHtml(error && error.message ? error.message : error)}</p><button class="primary-btn" type="button" data-action="lineup">Back to squad</button></div></div>`,
         );
       });
 
     app.currentMatchKeyHandler = function (event) {
-      if (event.key === "Enter" && app.pendingMatchResult) {
+      if (event.key !== "Enter") return;
+      if (app.pendingMatchResult) {
         event.preventDefault();
         app.finishMatch(app.pendingMatchResult);
+      } else if (app.friendlyOver) {
+        event.preventDefault();
+        app.setScreen("lineup");
       }
     };
     window.addEventListener("keydown", app.currentMatchKeyHandler);
@@ -813,12 +919,14 @@
     };
   }
 
+
   function cleanup(app) {
     if (app.currentGame) {
       app.currentGame.destroy();
       app.currentGame = null;
     }
     window.__game = null;
+    app.friendlyOver = false;
 
     if (app.currentTouchCleanup) {
       app.currentTouchCleanup();
@@ -842,30 +950,48 @@
       if (action === "start") app.setScreen("start");
       if (action === "collection") app.setScreen("collection");
       if (action === "lineup") app.setScreen("lineup");
-      if (action === "start-match") app.setScreen("match");
+      if (action === "packs") app.setScreen("pack");
+      if (action === "start-match") app.startMatch("career");
+      if (action === "start-friendly") app.startMatch("friendly");
+      if (action === "toggle-offside") app.toggleOffside();
       if (action === "open-pack") app.openPack();
       if (action === "buy-pack") app.buyPack(target.dataset.packType);
       if (action === "finish-match") app.finishMatch(app.pendingMatchResult);
       if (action === "reset-save") app.resetSave();
       if (action === "select-player") app.selectPlayer(target.dataset.playerId);
       if (action === "select-draft") app.selectDraft(target.dataset.draftName);
+      if (action === "career") openCareer(app, target.dataset.playerId);
+      if (action === "use-player") {
+        app.selectPlayer(target.dataset.playerId);
+        app.setScreen("lineup");
+      }
     };
   }
 
   function render(app) {
     cleanup(app);
+    closeCareer();
     app.pendingMatchResult = null;
+    const screen = app.state.screen;
+    document.body.dataset.screen = screen;
+    // The home screen has a match playing behind it; it keeps running while you click about on that screen.
+    if (screen === "start") startBackdrop(app);
+    else stopBackdrop();
+    const scroll = app.lastScreen === screen ? window.scrollY : 0;
 
-    if (app.state.screen === "lineup") renderLineup(app);
-    else if (app.state.screen === "collection") renderCollection(app);
-    else if (app.state.screen === "pack") renderPack(app);
-    else if (app.state.screen === "match") renderMatch(app);
+    if (screen === "lineup") renderLineup(app);
+    else if (screen === "collection") renderCollection(app);
+    else if (screen === "pack") renderPack(app);
+    else if (screen === "match") renderMatch(app);
     else renderStart(app);
 
-    if (BUILD_STAMP && app.state.screen !== "match") {
+    if (BUILD_STAMP && screen !== "match") {
       app.root.insertAdjacentHTML("beforeend", `<p class="build-stamp">Build ${escapeHtml(BUILD_STAMP)}</p>`);
     }
     bindActions(app);
+    // Choosing a captain redraws the page: stay where you were. A new screen starts at the top.
+    window.scrollTo(0, scroll);
+    app.lastScreen = screen;
   }
 
   window.GameUI = {

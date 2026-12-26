@@ -10,6 +10,7 @@
       losses: 0,
       selectedDraft: "Pro Draft",
       selectedPlayerId: "ali-dia",
+      offside: true,
       unlockedPlayerIds: [...window.GAME_DATA.starterIds],
       unlockedSpecialCardIds: [],
       lastPackResult: null,
@@ -63,6 +64,7 @@
         losses: Number.isFinite(saved.losses) ? saved.losses : initial.losses,
         selectedDraft,
         selectedPlayerId,
+        offside: saved.offside !== false,
         unlockedPlayerIds,
         unlockedSpecialCardIds,
         screen: "start",
@@ -81,6 +83,8 @@
     currentGame: null,
     currentMatchKeyHandler: null,
     pendingMatchResult: null,
+    // "career" is a match against the computer for coins; "friendly" is two people and changes nothing.
+    matchMode: "career",
 
     render() {
       window.GameUI.render(this);
@@ -135,47 +139,31 @@
 
     getDifficultyTier(wins = this.state.wins) {
       if (wins >= 6) {
-        return {
-          id: "hard",
-          label: "Hard AI",
-          description: "The rival presses fast and shoots harder.",
-          next: "Collection chase",
-        };
+        return { id: "hard", label: "Hard", description: "Royal Athletic press fast, pass sharply and shoot harder." };
       }
-
       if (wins >= 3) {
-        return {
-          id: "medium",
-          label: "Medium AI",
-          description: "The rival reacts quicker after three wins.",
-          next: "Hard AI unlocks at 6 wins",
-        };
+        return { id: "medium", label: "Medium", description: "Harbour City react quicker and keep the ball better." };
       }
-
-      return {
-          id: "easy",
-          label: "Easy AI",
-          description: "A fair first opponent while you build the squad.",
-          next: wins < 1 ? "First win earns 125 coins" : "Medium AI unlocks at 3 wins",
-        };
-      },
+      return { id: "easy", label: "Easy", description: "A fair first opponent while you build the squad." };
+    },
 
     getMilestoneMessage(wins = this.state.wins) {
-      if (wins === 1) return "First win: 125 coins earned. Pick a pack from the shop.";
-      if (wins === 3) return "Three wins: Medium AI is now active.";
-      if (wins === 6) return "Six wins: Hard AI is now active.";
-      if (this.isCollectionComplete()) return "Collection complete: every legend is unlocked.";
+      if (wins === 1) return "First win! You earned 125 coins: enough for your first pack.";
+      if (wins === 3) return "Three wins! Harbour City are your next rival, and they are better.";
+      if (wins === 6) return "Six wins! Royal Athletic are your next rival. They are the best side around.";
+      if (this.isCollectionComplete()) return "Collection complete: every legend is yours.";
       return null;
     },
 
     getNextMilestone() {
-      if (this.state.wins < 1) return "Next: win 1 match to earn 125 coins.";
-      if (this.state.wins < 3) return `Next: ${3 - this.state.wins} more win(s) to reach Medium AI.`;
-      if (this.state.wins < 6) return `Next: ${6 - this.state.wins} more win(s) to reach Hard AI.`;
+      const more = (n) => `${n} more ${n === 1 ? "win" : "wins"}`;
+      if (this.state.wins < 1) return "Win a match to earn 125 coins.";
+      if (this.state.wins < 3) return `${more(3 - this.state.wins)} until you face Harbour City.`;
+      if (this.state.wins < 6) return `${more(6 - this.state.wins)} until you face Royal Athletic.`;
       if (!this.isCollectionComplete()) {
-        return `Next: buy packs until all ${window.GAME_DATA.legendCards.length} legends are unlocked.`;
+        return `Keep winning and opening packs until all ${window.GAME_DATA.legendCards.length} legends are yours.`;
       }
-      return "All milestones complete.";
+      return "You have done it all. Play on for fun.";
     },
 
     selectDraft(draftName) {
@@ -183,6 +171,17 @@
         return;
       }
       this.state.selectedDraft = draftName;
+      this.save();
+      this.render();
+    },
+
+    startMatch(mode = "career") {
+      this.matchMode = mode === "friendly" ? "friendly" : "career";
+      this.setScreen("match");
+    },
+
+    toggleOffside() {
+      this.state.offside = !this.state.offside;
       this.save();
       this.render();
     },
@@ -310,6 +309,8 @@
 
     playRewardSound(type) {
       try {
+        // The same switch as the match sound (M during a match).
+        if (localStorage.getItem("bench-to-ballon-dor-sound") === "off") return;
         const AudioContext = window.AudioContext || window.webkitAudioContext;
         if (!AudioContext) return;
 
