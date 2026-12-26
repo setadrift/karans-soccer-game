@@ -179,7 +179,10 @@ export class Hud {
       this.say("GOAL!", `${name(g.id)}${g.own ? " (own goal)" : ""} ${minute}`, 3.6, tone);
     } else if (e.type === "halftime") this.say("Half time", `${sim.teams[0].score} - ${sim.teams[1].score}`, 2.6);
     else if (e.type === "golden") this.say("Level at full time", "Next goal wins", 2.8);
-    else if (e.type === "fulltime" && sim.half === 3 && sim.teams[0].score === sim.teams[1].score) this.say("Full time", "Nobody could find a winner: it's a draw", 6);
+    else if (e.type === "fulltime" && sim.abandoned >= 0) {
+      const tone = this.duo || !sim.humans.length ? "" : sim.abandoned === sim.humans[0].team ? "bad" : "good";
+      this.say("Match abandoned", `${sim.teams[sim.abandoned].name} have too few players left`, 6, tone);
+    } else if (e.type === "fulltime" && sim.half === 3 && sim.teams[0].score === sim.teams[1].score) this.say("Full time", "Nobody could find a winner: it's a draw", 6);
     else if (e.type === "fulltime") this.say("Full time", `${sim.teams[0].score} - ${sim.teams[1].score}`, 6);
     else if (e.type === "offside") this.say("Offside", name(e.id), 1.8);
     else if (e.type === "foul") this.say(e.extra?.penalty ? "Penalty!" : "Foul", name(e.id), 1.8);

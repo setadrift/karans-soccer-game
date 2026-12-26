@@ -257,6 +257,7 @@ export function controlHuman(sim, h, pad, dt) {
   if (h.id < 0 || sim.players[h.id].off) {
     const pick = bestDefender(sim, h, -1);
     if (pick.id >= 0) sim.takeControl(h, pick.id);
+    if (h.id < 0 || sim.players[h.id].off) return; // nobody left on the pitch to play as
   }
   if (phase !== "play") {
     const p = sim.players[h.id];

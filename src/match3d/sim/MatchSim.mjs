@@ -100,6 +100,7 @@ export class MatchSim {
     this.entering = false;
     this.goals = [];
     this.scorer = null;
+    this.abandoned = -1; // the side that ran out of players, if the match was abandoned
     this.humans = humans.map((h, i) => createHuman(h.team, i));
     this.firstKick = 0;
     beginRestart(this, { kind: "kickoff", team: 0, x: 0, z: 0 });
@@ -161,7 +162,10 @@ export class MatchSim {
       return;
     }
     if (this.clock >= length && phase === "play") {
-      const late = this.clock >= length + MATCH.maxStoppage;
+      // The whistle waits for a shot that is already on its way, so a penalty given at the very end is
+      // always taken and seen through: to the net, the keeper or the first touch after it.
+      const inFlight = this.shot !== null && this.now - this.shot.at < MATCH.shotGrace;
+      const late = this.clock >= length + MATCH.maxStoppage && !inFlight;
       if (late || !this.dangerous()) this.endHalf();
     }
   }
@@ -231,6 +235,13 @@ export class MatchSim {
     this.t = 0;
     this.dropBall();
     this.emit("fulltime");
+  }
+
+  /** Too many of `team` have been sent off to carry on: the match ends here and goes to the other side. */
+  abandon(team) {
+    this.abandoned = team;
+    this.emit("whistle", 0, 0, 0, 3);
+    this.finish();
   }
 
   dropBall() {
@@ -339,17 +350,20 @@ export class MatchSim {
         const d = Math.sqrt(d2);
         const nx = dx / d;
         const nz = dz / d;
-        const push = (min - d) * 0.5;
-        p.x -= nx * push;
-        p.z -= nz * push;
-        q.x += nx * push;
-        q.z += nz * push;
+        // Whoever has the ball in their hands stands their ground: running into a keeper does not
+        // bundle him and the ball over his own line.
+        const share = this.held === p.id ? 0 : this.held === q.id ? 1 : 0.5;
+        const push = min - d;
+        p.x -= nx * push * share;
+        p.z -= nz * push * share;
+        q.x += nx * push * (1 - share);
+        q.z += nz * push * (1 - share);
         const rel = (q.vx - p.vx) * nx + (q.vz - p.vz) * nz;
         if (rel < 0) {
-          p.vx += nx * rel * 0.3;
-          p.vz += nz * rel * 0.3;
-          q.vx -= nx * rel * 0.3;
-          q.vz -= nz * rel * 0.3;
+          p.vx += nx * rel * 0.6 * share;
+          p.vz += nz * rel * 0.6 * share;
+          q.vx -= nx * rel * 0.6 * (1 - share);
+          q.vz -= nz * rel * 0.6 * (1 - share);
         }
       }
     }
@@ -674,7 +688,7 @@ export class MatchSim {
     if (!pass || pass.team !== p.team || !(pass.offside & (1 << p.slot))) return false;
     this.stats[p.team].offsides += 1;
     this.emit("offside", p.x, 0, p.z, 1, p.id);
-    this.stop("freekick", 1 - p.team, p.x, p.z, 1.5);
+    this.stop("freekick", 1 - p.team, clamp(p.x, -PITCH.halfL + 1, PITCH.halfL - 1), clamp(p.z, -PITCH.halfW + 1, PITCH.halfW - 1), 1.5);
     return true;
   }
 
@@ -713,13 +727,18 @@ export class MatchSim {
       }
       this.emit("card", by.x, 0, by.z, red ? 2 : 1, by.id);
       wait = 2.6;
+      if (red && this.teams[by.team].players.filter((p) => !p.off).length < MATCH.minPlayers) {
+        this.abandon(by.team);
+        return;
+      }
     }
     if (penalty) this.stop("penalty", on.team, this.teams[on.team].dir * (PITCH.halfL - PITCH.spot), 0, wait + 0.5);
     else this.stop("freekick", on.team, clamp(on.x, -PITCH.halfL + 1, PITCH.halfL - 1), clamp(on.z, -PITCH.halfW + 1, PITCH.halfW - 1), wait);
   }
 
   checkLines() {
-    if (this.phase !== "play") return;
+    // A ball in the keeper's hands is saved, wherever his hands are.
+    if (this.phase !== "play" || this.held >= 0) return;
     const b = this.ball;
     const limitX = PITCH.halfL + BALL.r;
     if (Math.abs(b.x) > limitX) {
@@ -774,9 +793,12 @@ export class MatchSim {
     const side = (s) => ({
       ...s, passAttempts: s.passes, tackleAttempts: s.tackles, possessionTime: s.possession, possessionShare: s.possession / total,
     });
+    const gaveUp = this.abandoned;
     return {
-      won: this.teams[0].score > this.teams[1].score,
-      drawn: this.teams[0].score === this.teams[1].score,
+      // An abandoned match goes to the side that still had enough players, whatever the score was.
+      won: gaveUp >= 0 ? gaveUp === 1 : this.teams[0].score > this.teams[1].score,
+      drawn: gaveUp < 0 && this.teams[0].score === this.teams[1].score,
+      abandoned: gaveUp,
       teams: [this.teams[0].name, this.teams[1].name],
       playerScore: this.teams[0].score,
       aiScore: this.teams[1].score,

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { MatchSim } from "../src/match3d/sim/MatchSim.mjs";
-import { MATCH, rivalBrain, TEAMMATE } from "../src/match3d/config.mjs";
+import { MATCH, PITCH, rivalBrain, TEAMMATE } from "../src/match3d/config.mjs";
 import { HOME_KIT, RIVALS, buildHomeSquad, buildRivalSquad } from "../src/match3d/sim/squads.mjs";
 
 const sandbox = { window: {} };
@@ -99,6 +99,253 @@ test("the clock starts with the kick-off, not before it", () => {
   while (sim.phase === "setpiece") sim.step([NO_KEYS]);
   for (let i = 0; i < 120; i += 1) sim.step([NO_KEYS]);
   assert.ok(sim.clock > 0.9 && sim.clock < 1.2, `one second after the kick the clock reads about a second (${sim.clock})`);
+});
+
+// ---------------------------------------------------------------- rules that used to go wrong
+
+/** Run until open play, then a little longer so everyone is on the move. */
+function intoPlay(sim, pads = null, extra = 120) {
+  while (sim.phase !== "play") sim.step(pads);
+  for (let i = 0; i < extra; i += 1) sim.step(pads);
+  sim.events.length = 0;
+}
+
+/** Send `p` off the way the game does: two bookings. */
+function sendOff(sim, p) {
+  for (let n = 0; n < 2 && !p.off; n += 1) {
+    while (sim.phase !== "play" && sim.phase !== "over") sim.step(null);
+    if (sim.phase === "over") return;
+    sim.foul(p, sim.teams[1 - p.team].players.find((q) => !q.off && q.role !== "G"), 0.9);
+  }
+}
+
+test("a keeper holding the ball cannot be bundled over his own line for a goal", () => {
+  for (const depth of [1, 2]) {
+    for (let seed = 1; seed <= 6; seed += 1) {
+      const sim = match({ seed, humans: [{ team: 0 }], tier: "medium", wins: 4 });
+      intoPlay(sim, [NO_KEYS], 0);
+      const dir = sim.teams[0].dir;
+      const keeper = sim.teams[1].keeper;
+      const forward = sim.teams[0].players[9];
+      for (const p of sim.players) {
+        p.vx = p.vz = 0;
+        p.act = null;
+        if (p === keeper || p === forward) continue;
+        p.x = p.team === 1 ? dir * 20 : -dir * 10;
+        p.z = -25 + p.slot * 5;
+      }
+      keeper.x = keeper.px = dir * (PITCH.halfL - depth);
+      keeper.z = keeper.pz = 0.3;
+      keeper.heading = keeper.ph = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+      forward.x = forward.px = keeper.x - dir * 4;
+      forward.z = forward.pz = 0.3;
+      sim.dropBall();
+      sim.resetBall(keeper.x - dir * 0.36, keeper.z, 1.12);
+      sim.lastTouch = forward.id;
+      sim.lastTeam = 0;
+      sim.keeperCatch(keeper);
+      sim.takeControl(sim.humans[0], forward.id);
+      const start = keeper.x * dir;
+      // The person sprints straight into him for as long as he has it.
+      for (let i = 0; i < 120 * 8 && sim.held === keeper.id; i += 1) {
+        sim.step([{ ...NO_KEYS, x: dir, sprint: true }]);
+        assert.equal(sim.phase, "play", `depth ${depth} seed ${seed}: play was stopped (${sim.phase}) while the keeper held the ball`);
+        assert.ok(keeper.x * dir - start < 0.3, `depth ${depth} seed ${seed}: the keeper was shoved ${(keeper.x * dir - start).toFixed(2)} m towards his goal`);
+      }
+      assert.deepEqual([sim.teams[0].score, sim.teams[1].score], [0, 0]);
+    }
+  }
+});
+
+test("a keeper standing on his line can throw the ball out without conceding", () => {
+  for (const depth of [0, 0.1, 0.3]) {
+    for (let seed = 1; seed <= 8; seed += 1) {
+      const sim = match({ seed, tier: "medium", wins: 4 });
+      intoPlay(sim, null, 0);
+      const team = sim.teams[seed % 2];
+      const keeper = team.keeper;
+      // His own side within throwing distance, the other side well away.
+      for (const p of sim.players) {
+        p.vx = p.vz = 0;
+        p.act = null;
+        p.queue = null;
+        if (p === keeper) continue;
+        p.x = p.team === team.id ? -team.dir * (30 - (p.slot % 3) * 6) : team.dir * 30;
+        p.z = -27 + p.slot * 5.4;
+      }
+      keeper.x = keeper.px = -team.dir * (PITCH.halfL - depth);
+      keeper.z = keeper.pz = 0.5;
+      keeper.heading = keeper.ph = team.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      sim.dropBall();
+      sim.resetBall(keeper.x + team.dir * 0.36, keeper.z, 1.12);
+      sim.lastTouch = sim.teams[1 - team.id].players[9].id;
+      sim.lastTeam = 1 - team.id;
+      sim.keeperCatch(keeper);
+      for (let i = 0; i < 120 * 10 && sim.held === keeper.id; i += 1) {
+        sim.step(null);
+        assert.equal(sim.phase, "play", `depth ${depth} seed ${seed}: ${sim.phase} while the keeper held the ball`);
+        assert.ok(Math.abs(sim.ball.x) <= PITCH.halfL, `depth ${depth} seed ${seed}: the ball was carried ${(Math.abs(sim.ball.x) - PITCH.halfL).toFixed(2)} m over the line in his hands`);
+      }
+      assert.ok(sim.held !== keeper.id, "he does let go of it in the end");
+      assert.deepEqual([sim.teams[0].score, sim.teams[1].score], [0, 0]);
+    }
+  }
+});
+
+test("five red cards for one side ends the match: fewer than seven players cannot carry on", () => {
+  for (const side of [0, 1]) {
+    const sim = match({ seed: 3 + side, humans: [{ team: 0 }] });
+    intoPlay(sim, [NO_KEYS]);
+    const outfield = sim.teams[side].players.filter((p) => p.role !== "G");
+    for (const p of outfield.slice(0, 4)) sendOff(sim, p);
+    assert.notEqual(sim.phase, "over", "seven players are enough to carry on");
+    assert.equal(sim.abandoned, -1);
+    // Give the other side a lead, to show it is the red cards and not the score that decide it.
+    sim.teams[side].score = 2;
+    sendOff(sim, outfield[4]);
+    assert.equal(sim.phase, "over");
+    assert.equal(sim.abandoned, side);
+    assert.ok(sim.events.some((e) => e.type === "fulltime"), "the match is whistled over");
+    const result = sim.result();
+    assert.equal(result.abandoned, side);
+    assert.equal(result.won, side === 1, "the match goes to the side that still had seven players");
+    assert.equal(result.drawn, false);
+    // Nothing more happens, however long it is left running.
+    for (let i = 0; i < 600; i += 1) sim.step([NO_KEYS]);
+    assert.equal(sim.phase, "over");
+  }
+});
+
+test("a match that was not abandoned says so", () => {
+  const result = playOut(match({ seed: 2 }), null, "plain match");
+  assert.equal(result.abandoned, -1);
+});
+
+test("with the keeper sent off, somebody else takes the goal kick", () => {
+  for (let seed = 1; seed <= 5; seed += 1) {
+    const sim = match({ seed, humans: seed % 2 ? [{ team: 0 }] : [] });
+    const pads = seed % 2 ? [NO_KEYS] : null;
+    intoPlay(sim, pads);
+    const team = sim.teams[0];
+    sendOff(sim, team.keeper);
+    assert.equal(team.keeper.off, true);
+    while (sim.phase !== "play") sim.step(pads);
+    sim.stop("goalkick", 0, -team.dir * (PITCH.halfL - PITCH.sixDepth), 5.5, 1.2);
+    while (sim.phase === "dead") sim.step(pads);
+    assert.equal(sim.set.kind, "goalkick");
+    const taker = sim.players[sim.set.taker];
+    assert.equal(taker.off, false, "the taker is somebody still on the pitch");
+    for (let i = 0; i < 120 * 14 && sim.phase === "setpiece"; i += 1) sim.step(pads);
+    assert.equal(sim.phase, "play", `seed ${seed}: the goal kick was taken`);
+  }
+});
+
+test("a penalty given at the very end is always taken and seen through", () => {
+  for (const [half, wait] of [[1, 0], [2, 0], [3, 0], [2, 6], [3, 8.5]]) {
+    for (let seed = 1; seed <= 4; seed += 1) {
+      // `wait` seconds is how long a person stands over the ball before shooting (0: the computer takes it).
+      const person = wait > 0;
+      const sim = match({ seed, humans: person ? [{ team: 0 }] : [] });
+      const pad = { ...NO_KEYS };
+      const pads = person ? [pad] : null;
+      intoPlay(sim, pads);
+      sim.half = half;
+      sim.teams[0].score = sim.teams[1].score = 0;
+      const length = half < 3 ? sim.halfSeconds : MATCH.goldenSeconds;
+      sim.clock = length + MATCH.maxStoppage - 1.5; // the whistle is due before the kick can be taken
+      const taking = sim.teams[0];
+      sim.stop("penalty", 0, taking.dir * (PITCH.halfL - PITCH.spot), 0, 2.2);
+      let struckAt = -1;
+      let resolved = false;
+      let ended = false;
+      for (let i = 0; i < 120 * 40 && !ended; i += 1) {
+        const flying = sim.shot !== null;
+        const before = sim.phase;
+        if (person) {
+          Object.assign(pad, NO_KEYS);
+          if (sim.phase === "setpiece" && sim.set.t >= wait && !sim.set.taken && i % 12 === 0) pad.passDown = pad.pass = true;
+        }
+        sim.step(pads);
+        // Resolved: a step that began after the kick with the shot no longer on its way (saved, blocked, wide).
+        if (struckAt >= 0 && !flying) resolved = true;
+        if (struckAt < 0 && sim.events.some((e) => e.type === "shot")) struckAt = sim.now;
+        if (sim.phase === "goal") resolved = ended = true;
+        else if (before === "play" && (sim.phase === "half" || sim.phase === "over")) {
+          ended = true;
+          assert.ok(struckAt >= 0, `half ${half} wait ${wait} seed ${seed}: the half ended before the penalty was taken`);
+          assert.ok(resolved || !flying || sim.now - struckAt >= MATCH.shotGrace - 0.02, `half ${half} wait ${wait} seed ${seed}: whistled dead ${(sim.now - struckAt).toFixed(2)} s after the kick, with the shot still on its way`);
+        }
+        sim.events.length = 0;
+      }
+      assert.ok(struckAt >= 0, `half ${half} wait ${wait} seed ${seed}: the penalty was taken`);
+      assert.ok(ended, `half ${half} wait ${wait} seed ${seed}: the half did end afterwards`);
+    }
+  }
+});
+
+test("a throw-in next to a corner flag leaves everybody on the pitch", () => {
+  for (let seed = 1; seed <= 6; seed += 1) {
+    for (const end of [1, -1]) {
+      for (const fromLine of [0.8, 1.5, 4, 8]) {
+        const sim = match({ seed });
+        intoPlay(sim);
+        const team = seed % 2;
+        const side = seed % 3 ? 1 : -1;
+        sim.lastTeam = 1 - team;
+        sim.stop("throw", team, end * (PITCH.halfL - fromLine), side * PITCH.halfW, 0.75);
+        while (sim.phase === "dead") sim.step(null);
+        assert.equal(sim.set.kind, "throw");
+        for (const p of sim.players) {
+          if (p.off || p.id === sim.set.taker) continue;
+          assert.ok(Math.abs(p.x) <= PITCH.halfL && Math.abs(p.z) <= PITCH.halfW, `seed ${seed}, ${fromLine} m from the ${end > 0 ? "far" : "near"} goal line: ${p.role} of team ${p.team} was put at (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`);
+        }
+        for (let i = 0; i < 120 * 10 && sim.phase === "setpiece"; i += 1) sim.step(null);
+        assert.equal(sim.phase, "play", "the throw is taken");
+      }
+    }
+  }
+});
+
+test("an offside free kick is always given on the pitch", () => {
+  const sim = match({ seed: 4 });
+  intoPlay(sim);
+  const team = sim.teams[0];
+  const p = team.players[9];
+  // Offside when the pass was played, and he reaches the ball having run behind the goal line.
+  p.x = team.dir * (PITCH.halfL + 0.4);
+  p.z = PITCH.halfW + 0.3;
+  sim.pass = { team: 0, from: team.players[7].id, to: p.id, offside: 1 << p.slot };
+  assert.equal(sim.callOffside(p), true);
+  assert.equal(sim.next.kind, "freekick");
+  assert.ok(Math.abs(sim.next.x) <= PITCH.halfL - 1 && Math.abs(sim.next.z) <= PITCH.halfW - 1, `spotted at (${sim.next.x}, ${sim.next.z})`);
+});
+
+test("restarts cope with a side that has hardly anybody left", () => {
+  // Real play never gets here (the match is abandoned first): this is the engine looking after itself.
+  for (const [left, keeperOff] of [[2, false], [1, false], [1, true]]) {
+    for (let seed = 1; seed <= 2; seed += 1) {
+      const sim = match({ seed, humans: seed % 2 ? [{ team: 0 }] : [] });
+      const pads = seed % 2 ? [NO_KEYS] : null;
+      intoPlay(sim, pads, 240);
+      const team = sim.teams[0];
+      const gone = team.players.filter((p) => p.role !== "G").slice(keeperOff ? left : left - 1);
+      if (keeperOff) gone.push(team.keeper);
+      for (const p of gone) {
+        p.off = true;
+        p.human = -1;
+        const h = sim.humans.find((it) => it.id === p.id);
+        if (h) h.id = -1;
+      }
+      let steps = 0;
+      while (sim.phase !== "over") {
+        sim.step(pads);
+        steps += 1;
+        assert.ok(steps < 120 * 1500, `${left} left, seed ${seed}: the match never ended`);
+        if (sim.phase === "setpiece") assert.ok(sim.t < 15, `${left} left, seed ${seed}: a ${sim.set.kind} was never taken`);
+        sim.events.length = 0;
+      }
+    }
+  }
 });
 
 test("a player who runs at a loose ball always gets it (500 run-ups)", () => {

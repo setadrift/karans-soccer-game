@@ -215,6 +215,8 @@ export function holdInHands(sim, p, dt) {
   b.x += p.x - p.px + (x - b.x) * s;
   b.y += (y - b.y) * s;
   b.z += p.z - p.pz + (z - b.z) * s;
+  // A save stays a save: a keeper on his line does not swing the ball back over it winding up a throw.
+  if (sim.phase === "play") b.x = clamp(b.x, -PITCH.halfL + BALL.r, PITCH.halfL - BALL.r);
   b.vx = (b.x - ox) / dt;
   b.vy = (b.y - oy) / dt;
   b.vz = (b.z - oz) / dt;

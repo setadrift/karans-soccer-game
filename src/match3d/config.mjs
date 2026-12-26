@@ -103,6 +103,11 @@ export const MATCH = Object.freeze({
   goalTime: 4.2,
   humanRestartLimit: 9,
   maxStoppage: 14,
+  // A shot already on its way when that runs out (a penalty given late on, say) is seen through:
+  // the whistle waits this long for it at most.
+  shotGrace: 6,
+  // The laws: a side with fewer than this many players left cannot carry on, and the match is lost.
+  minPlayers: 7,
   // Level at full time means next goal wins. If nobody finds one in this long, it is a draw.
   goldenSeconds: 150,
 });

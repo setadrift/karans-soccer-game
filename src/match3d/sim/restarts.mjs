@@ -71,7 +71,8 @@ function chooseTaker(sim, set) {
     case "kickoff":
       return available(team, [9, 7, 5, 10, 8])[0] || anyone(team);
     case "goalkick":
-      return team.keeper;
+      // With the keeper sent off, whoever is nearest takes it.
+      return team.keeper.off ? nearest([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) || anyone(team) : team.keeper;
     case "corner":
       return best(available(team, [5, 7, 8, 10]), (p) => p.rate.pass) || anyone(team);
     case "penalty":
@@ -116,13 +117,19 @@ function placeThrow(sim, set, taker) {
     .filter((p) => !p.off && p !== taker && p.role !== "G" && p.line !== "def")
     .sort((a, b) => Math.hypot(a.x - set.x, a.z - set.z) - Math.hypot(b.x - set.x, b.z - set.z));
   const offsets = [[9, 3], [1, 11], [-9, 6], [17, 7]];
-  helpers.slice(0, 4).forEach((p, i) => put(p, set.x + team.dir * offsets[i][0], set.z + inside * offsets[i][1]));
+  const limit = PITCH.halfL - 2;
+  helpers.slice(0, 4).forEach((p, i) => {
+    const x = set.x + team.dir * offsets[i][0];
+    // Close to a corner flag there is no pitch left that way: that helper stays in the team's shape.
+    if (Math.abs(x) > limit + 2.5) return;
+    put(p, clamp(x, -limit, limit), set.z + inside * offsets[i][1]);
+  });
   const foes = sim.teams[1 - set.team].players.filter((p) => !p.off && p.role !== "G" && p.line !== "fwd");
   for (const p of helpers.slice(0, 4)) {
     const q = best(foes, (f) => -Math.hypot(f.x - p.x, f.z - p.z));
     if (!q) break;
     foes.splice(foes.indexOf(q), 1);
-    put(q, p.x + team.dir * 1.9, p.z - inside * 0.9);
+    put(q, clamp(p.x + team.dir * 1.9, -PITCH.halfL + 0.5, PITCH.halfL - 0.5), p.z - inside * 0.9);
   }
   giveRoom(sim, set, 2.6);
 }
@@ -191,8 +198,10 @@ function placeCorner(sim, set, taker) {
   if (!keeper.off) put(keeper, gx - team.dir * 0.9, -s * 0.4);
   const men = rival.players.filter((p) => !p.off && p.role !== "G");
   const upfield = men.find((p) => p.slot === 9) || men[men.length - 1];
-  men.splice(men.indexOf(upfield), 1);
-  put(upfield, gx - team.dir * 43, -s * 4);
+  if (upfield) {
+    men.splice(men.indexOf(upfield), 1);
+    put(upfield, gx - team.dir * 43, -s * 4);
+  }
   const edge = men.find((p) => p.line === "fwd");
   if (edge) {
     men.splice(men.indexOf(edge), 1);
@@ -393,9 +402,15 @@ function openMate(sim, p, min, max, ahead) {
   return pick;
 }
 
+/** The team-mate nearest to (x, z): an outfield player if there is one, else the keeper, else nobody. */
 function nearestMate(sim, p, x, z) {
-  return best(sim.teams[p.team].players.filter((m) => m !== p && !m.off && m.role !== "G"), (m) => -Math.hypot(m.x - x, m.z - z));
+  const mates = sim.teams[p.team].players.filter((m) => m !== p && !m.off);
+  const outfield = mates.filter((m) => m.role !== "G");
+  return best(outfield.length ? outfield : mates, (m) => -Math.hypot(m.x - x, m.z - z));
 }
+
+/** A ball played to `m`, or straight up the pitch if there is nobody to give it to. */
+const give = (sim, p, m) => (m ? { ...toward(p, m.x, m.z), to: m.id } : { dx: sim.teams[p.team].dir, dz: 0, to: -1 });
 
 function directShot(sim, set, p, power, aimZ) {
   const over = set.kind === "freekick" && set.wall.length > 0;
@@ -411,13 +426,11 @@ function computerTakes(sim, set, p) {
   const { rng } = sim;
   switch (set.kind) {
     case "kickoff": {
-      const m = openMate(sim, p, 5, 24, 0) || nearestMate(sim, p, p.x, p.z);
-      take(sim, "pass", { ...toward(p, m.x, m.z), to: m.id });
+      take(sim, "pass", give(sim, p, openMate(sim, p, 5, 24, 0) || nearestMate(sim, p, p.x, p.z)));
       return;
     }
     case "throw": {
-      const m = openMate(sim, p, 4, 20, 0.6) || nearestMate(sim, p, p.x, p.z);
-      take(sim, "throw", { ...toward(p, m.x, m.z), to: m.id });
+      take(sim, "throw", give(sim, p, openMate(sim, p, 4, 20, 0.6) || nearestMate(sim, p, p.x, p.z)));
       return;
     }
     case "goalkick": {
@@ -426,8 +439,8 @@ function computerTakes(sim, set, p) {
         take(sim, "pass", { ...toward(p, m.x, m.z), to: m.id });
         return;
       }
-      const far = rng.pick(available(team, [8, 9, 10, 7])) || anyone(team);
-      take(sim, "lob", { ...toward(p, far.x, far.z), to: far.id });
+      const far = rng.pick(available(team, [8, 9, 10, 7]).filter((q) => q !== p)) || nearestMate(sim, p, p.x, p.z);
+      take(sim, "lob", give(sim, p, far));
       return;
     }
     case "corner": {
@@ -465,8 +478,7 @@ function computerTakes(sim, set, p) {
         take(sim, "cross", { ...toward(p, tx, tz), to: m ? m.id : -1, tx, tz });
         return;
       }
-      const m = openMate(sim, p, 6, 30, 1) || nearestMate(sim, p, p.x, p.z);
-      take(sim, "pass", { ...toward(p, m.x, m.z), to: m.id });
+      take(sim, "pass", give(sim, p, openMate(sim, p, 6, 30, 1) || nearestMate(sim, p, p.x, p.z)));
     }
   }
 }
@@ -553,7 +565,7 @@ export function humanRestart(sim, h, pad, dt) {
     case "kickoff": {
       const m = h.live ? pickReceiver(sim, p, dx, dz, "pass") : null;
       const to = m || available(sim.teams[set.team], [6, 5, 7]).find((q) => q !== p) || nearestMate(sim, p, p.x, p.z);
-      take(sim, "pass", { ...toward(p, to.x, to.z), to: to.id });
+      take(sim, "pass", give(sim, p, to));
       return;
     }
     case "throw": {
@@ -566,8 +578,7 @@ export function humanRestart(sim, h, pad, dt) {
     }
     case "corner": {
       if (pad.passDown) {
-        const m = openMate(sim, p, 4, 16, 0) || nearestMate(sim, p, p.x, p.z);
-        take(sim, "pass", { ...toward(p, m.x, m.z), to: m.id });
+        take(sim, "pass", give(sim, p, openMate(sim, p, 4, 16, 0) || nearestMate(sim, p, p.x, p.z)));
         return;
       }
       const m = nearestMate(sim, p, set.aimX, set.aimZ);
