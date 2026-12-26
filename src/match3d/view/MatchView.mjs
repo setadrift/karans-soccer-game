@@ -1,9 +1,10 @@
 // Everything you see: the scene, the light, the TV camera, the ball and the markers under players.
 import * as THREE from "three";
 import { BALL, PITCH } from "../config.mjs";
-import { clamp, clamp01, damp, lerp } from "../math.mjs";
+import { clamp, clamp01, damp, lerp, smoothstep } from "../math.mjs";
 import { buildPitch } from "./Pitch.mjs";
 import { Players } from "./Players.mjs";
+import { buildStadium } from "./Stadium.mjs";
 
 const SUN = new THREE.Vector3(-34, 64, -30);
 const HUMAN_COLORS = [0xffe14a, 0x59e0ff];
@@ -63,8 +64,8 @@ export class MatchView {
     this.pixelRatio = 1;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x8fb9e6);
-    scene.fog = new THREE.Fog(0xa7c6e8, 170, 520);
+    scene.background = new THREE.Color(0x9ec7ed);
+    scene.fog = new THREE.Fog(0x9ec7ed, 190, 560);
     this.scene = scene;
     this.camera = new THREE.PerspectiveCamera(30, 16 / 9, 2, 700);
 
@@ -81,6 +82,16 @@ export class MatchView {
     this.sun = sun;
 
     scene.add(buildPitch());
+    // Fans wear the shirt colour, or the colour of its stripes when the shirt itself is white.
+    const fans = (kit) => {
+      const c = new THREE.Color(kit.shirt);
+      const pale = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.6;
+      return pale && kit.pattern !== "plain" ? kit.patternColor : kit.shirt;
+    };
+    this.stadium = buildStadium({ home: fans(sim.teams[0].kit), away: fans(sim.teams[1].kit) });
+    scene.add(this.stadium.group);
+    this.cheer = [0.1, 0.1];
+    this.flashed = null;
     this.players = new Players(sim);
     scene.add(this.players.group);
 
@@ -158,6 +169,20 @@ export class MatchView {
     this.players.update(sim, alpha, dt, this.time);
     this.placeCamera(dt, false, bx, by, bz);
 
+    // The crowd: quiet in midfield, livelier as their side gets near goal, on their feet when it scores.
+    const scored = sim.phase === "goal" && sim.scorer ? sim.scorer.team : null;
+    for (let t = 0; t < 2; t += 1) {
+      let want = 0.08;
+      if (sim.phase === "play" && sim.control === t) want += 0.34 * smoothstep(16, 44, sim.teams[t].dir * b.x);
+      if (scored === t) want = 1;
+      this.cheer[t] = damp(this.cheer[t], want, want > this.cheer[t] ? 7 : 0.8, dt);
+    }
+    this.stadium.update(this.time, this.cheer[0], this.cheer[1]);
+    if (scored !== this.flashed) {
+      this.flashed = scored;
+      this.stadium.flash(scored);
+    }
+
     // Ball: roll it by the distance covered, and never let it shrink to nothing on a small screen.
     const moved = this.axis.set(bz - this.lastBall.z, 0, -(bx - this.lastBall.x));
     const dist = moved.length();
@@ -202,7 +227,10 @@ export class MatchView {
   /** The broadcast camera: high on one side, sliding along with play. */
   placeCamera(dt, snap, bx = 0, by = 0, bz = 0) {
     const sim = this.sim;
-    const viewWidth = lerp(31, 46, clamp01((this.width - 560) / 900));
+    // In a window taller than it is wide the camera sits higher and looks down more steeply, so the
+    // height is filled with pitch and not with the far stand and the grass at your feet.
+    const steep = clamp01((1.45 - this.camera.aspect) / 0.6);
+    const viewWidth = lerp(31, 46, clamp01((this.width - 560) / 900)) * lerp(1, 0.86, steep);
     const lead = clamp(sim.ball.vx * 0.32, -5, 5);
     const limitX = Math.max(0, PITCH.halfL + 6 - viewWidth * 0.5);
     const tx = clamp(bx + lead, -limitX, limitX);
@@ -215,8 +243,8 @@ export class MatchView {
     const f = this.focus;
     const camera = this.camera;
     const cx = f.x * 0.9;
-    const cy = CAMERA_HEIGHT;
-    const cz = f.z * 0.45 + 57;
+    const cy = lerp(CAMERA_HEIGHT, 33, steep);
+    const cz = f.z * lerp(0.45, 0.8, steep) + lerp(57, 44, steep);
     const ground = cz - f.z; // how far in front of the camera the action is
     // Zoom so the same width of pitch is on screen wherever the ball is, at any window shape.
     const tall = Math.max(viewWidth / camera.aspect, 23);
@@ -224,7 +252,7 @@ export class MatchView {
     // Tilt: the action sits just below the middle of the screen, unless that would show more than the
     // front rows of the far stand at the top or more than the boards on the near side at the bottom.
     const toFocus = Math.atan2(cy, ground);
-    const want = toFocus - Math.atan(0.05 * Math.tan(half));
+    const want = toFocus - Math.atan(lerp(0.05, 0.3, steep) * Math.tan(half));
     const lo = Math.min(Math.atan2(cy - 7, cz + 45) + half, toFocus + Math.atan(0.34 * Math.tan(half)));
     const hi = Math.atan2(cy, cz - 41) - half;
     const tilt = lo <= hi ? clamp(want, lo, hi) : hi;
@@ -245,6 +273,7 @@ export class MatchView {
   }
 
   dispose() {
+    this.stadium.dispose();
     this.scene.traverse((node) => {
       if (node.geometry) node.geometry.dispose();
       const materials = Array.isArray(node.material) ? node.material : node.material ? [node.material] : [];

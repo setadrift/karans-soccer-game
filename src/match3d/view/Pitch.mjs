@@ -1,4 +1,4 @@
-// The grass, its markings, the goals, the boards round the edge and the corner flags.
+// The grass, its markings, the goals and the corner flags. The ground around it is in Stadium.mjs.
 import * as THREE from "three";
 import { PITCH } from "../config.mjs";
 
@@ -160,76 +160,6 @@ function buildGoal(side, frameMaterial, netMap) {
   return group;
 }
 
-/** A sloping bank of seats with a speckle of people on it. Stands in for the stadium until that is built. */
-function crowdTexture() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 256;
-  const g = canvas.getContext("2d");
-  g.fillStyle = "#1c222b";
-  g.fillRect(0, 0, 512, 256);
-  const shirts = ["#c53a3a", "#e8e4da", "#2f5fc4", "#e0b23a", "#3a8f5a", "#22252b", "#8a8f98", "#b5532e", "#d9d2c4"];
-  let seed = 7;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return seed / 2147483647;
-  };
-  for (let row = 0; row < 32; row += 1) {
-    for (let col = 0; col < 128; col += 1) {
-      if (rand() < 0.12) continue;
-      const x = col * 4 + (row % 2) * 2;
-      const y = row * 8;
-      g.fillStyle = shirts[Math.floor(rand() * shirts.length)];
-      g.fillRect(x, y + 3, 3, 4);
-      g.fillStyle = rand() < 0.5 ? "#d9a57e" : "#8c5a3c";
-      g.fillRect(x + 0.5, y + 0.5, 2, 2.5);
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
-}
-
-function buildStands() {
-  const group = new THREE.Group();
-  const map = crowdTexture();
-  const bank = (width, depth, rise) => {
-    const geometry = new THREE.PlaneGeometry(width, Math.hypot(depth, rise));
-    const texture = map.clone();
-    texture.needsUpdate = true;
-    texture.repeat.set(width / 30, Math.hypot(depth, rise) / 14);
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map: texture }));
-    mesh.rotation.x = -Math.atan2(depth, rise);
-    return mesh;
-  };
-  const wall = new THREE.MeshLambertMaterial({ color: 0x232a35 });
-  const roof = new THREE.MeshLambertMaterial({ color: 0x161b23 });
-  const add = (width, depth, rise, x, z, turn) => {
-    const holder = new THREE.Group();
-    const seats = bank(width, depth, rise);
-    seats.position.set(0, 2.2 + rise / 2, -depth / 2);
-    holder.add(seats);
-    const front = new THREE.Mesh(new THREE.BoxGeometry(width, 2.2, 0.4), wall);
-    front.position.set(0, 1.1, 0);
-    holder.add(front);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(width, rise + 9, 1), wall);
-    back.position.set(0, (rise + 9) / 2, -depth - 0.5);
-    holder.add(back);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(width, 0.8, depth * 0.75), roof);
-    top.position.set(0, rise + 8.6, -depth * 0.62);
-    holder.add(top);
-    holder.position.set(x, 0, z);
-    holder.rotation.y = turn;
-    group.add(holder);
-  };
-  add(150, 34, 19, 0, -(EDGE_Z + 5.5), 0);
-  add(96, 30, 17, -(EDGE_X + 6.5), 0, Math.PI / 2);
-  add(96, 30, 17, EDGE_X + 6.5, 0, -Math.PI / 2);
-  return group;
-}
-
 export function buildPitch() {
   const group = new THREE.Group();
 
@@ -241,24 +171,6 @@ export function buildPitch() {
   const frame = new THREE.MeshLambertMaterial({ color: 0xf4f4f1 });
   const netMap = netTexture();
   group.add(buildGoal(1, frame, netMap), buildGoal(-1, frame, netMap));
-
-  // Advertising boards: the ball bounces off these, so they sit exactly where the engine has them.
-  const boardMaterial = new THREE.MeshLambertMaterial({ color: 0x1a4fd0, emissive: 0x0b2a7a, emissiveIntensity: 0.6 });
-  const cap = new THREE.MeshLambertMaterial({ color: 0xe9edf2 });
-  const board = (w, x, z, turn) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.95, 0.12), boardMaterial);
-    mesh.position.set(x, 0.475, z);
-    mesh.rotation.y = turn;
-    group.add(mesh);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.16), cap);
-    top.position.set(x, 0.99, z);
-    top.rotation.y = turn;
-    group.add(top);
-  };
-  board(EDGE_X * 2, 0, -EDGE_Z, 0);
-  board(EDGE_X * 2, 0, EDGE_Z, 0);
-  board(EDGE_Z * 2, -EDGE_X, 0, Math.PI / 2);
-  board(EDGE_Z * 2, EDGE_X, 0, Math.PI / 2);
 
   const pole = new THREE.CylinderGeometry(0.018, 0.018, 1.5, 6);
   const poleMaterial = new THREE.MeshLambertMaterial({ color: 0xf2f2f2 });
@@ -279,6 +191,5 @@ export function buildPitch() {
     }
   }
 
-  group.add(buildStands());
   return group;
 }
