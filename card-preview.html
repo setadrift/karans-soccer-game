@@ -38,9 +38,10 @@
       <h1 class="preview-title">Draft Card Preview</h1>
       <div id="preview-root"></div>
     </main>
-    <script src="src/data.js"></script>
-    <script src="src/ui.js"></script>
-    <script>
+    <script type="module" src="src/data.js"></script>
+    <script type="module" src="src/careers.js"></script>
+    <script type="module" src="src/ui.js"></script>
+    <script type="module">
       const draftOrder = ["Beginner Draft", "Pro Draft", "Spooky Draft", "Ramadan Draft", "Legendary Draft", "Elite Draft"];
       const root = document.getElementById("preview-root");
 
@@ -59,6 +60,7 @@
           locked: false,
           selectable: false,
           selected: false,
+          career: false,
         });
         return container.firstElementChild;
       }

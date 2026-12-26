@@ -10,6 +10,7 @@
       losses: 0,
       selectedDraft: "Pro Draft",
       selectedPlayerId: "ali-dia",
+      offside: true,
       unlockedPlayerIds: [...window.GAME_DATA.starterIds],
       unlockedSpecialCardIds: [],
       lastPackResult: null,
@@ -17,16 +18,34 @@
     };
   }
 
+  /**
+   * Packs tied to one draft are opened before the others. Otherwise a draft pack bought earlier could
+   * take the last card of that draft, and the pack sold for that card would hold something else.
+   */
+  function orderPacks(queue) {
+    const fixed = (id) => window.GAME_DATA.getPackTypeById(id).kind === "fixed-draft";
+    return [...queue.filter(fixed), ...queue.filter((id) => !fixed(id))];
+  }
+
+  // The save as this page last read or wrote it, to notice when another tab or window has saved since.
+  let lastRaw = null;
+
   function loadState() {
     const initial = createInitialState();
-    const raw = localStorage.getItem(SAVE_KEY);
-
-    if (!raw) {
-      return initial;
-    }
+    // A whole number that is not negative, whatever the save holds.
+    const count = (value, fallback) => (Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback);
 
     try {
+      // Reading storage can itself fail (private windows, blocked storage): then play without a save.
+      const raw = localStorage.getItem(SAVE_KEY);
+      lastRaw = raw;
+      if (!raw) {
+        return initial;
+      }
       const saved = JSON.parse(raw);
+      if (!saved || typeof saved !== "object") {
+        return initial;
+      }
       const validIds = new Set(window.GAME_DATA.allPlayers.map((player) => player.id));
       const unlockedPlayerIds = Array.isArray(saved.unlockedPlayerIds)
         ? saved.unlockedPlayerIds.filter((id) => validIds.has(id))
@@ -53,16 +72,17 @@
         ? saved.packQueue
         : Array.from({ length: Math.max(0, Number(saved.packs) || 0) }, () => "target-draft");
       const validPackIds = new Set(window.GAME_DATA.packTypes.map((packType) => packType.id));
-      const packQueue = savedPackQueue.filter((id) => validPackIds.has(id));
+      const packQueue = orderPacks(savedPackQueue.filter((id) => validPackIds.has(id)));
 
       return {
         ...initial,
-        coins: Number.isFinite(saved.coins) ? saved.coins : initial.coins,
+        coins: count(saved.coins, initial.coins),
         packQueue,
-        wins: Number.isFinite(saved.wins) ? saved.wins : initial.wins,
-        losses: Number.isFinite(saved.losses) ? saved.losses : initial.losses,
+        wins: count(saved.wins, initial.wins),
+        losses: count(saved.losses, initial.losses),
         selectedDraft,
         selectedPlayerId,
+        offside: saved.offside !== false,
         unlockedPlayerIds,
         unlockedSpecialCardIds,
         screen: "start",
@@ -81,6 +101,8 @@
     currentGame: null,
     currentMatchKeyHandler: null,
     pendingMatchResult: null,
+    // "career" is a match against the computer for coins; "friendly" is two people and changes nothing.
+    matchMode: "career",
 
     render() {
       window.GameUI.render(this);
@@ -92,10 +114,42 @@
         screen: "start",
         lastPackResult: null,
       };
-      localStorage.setItem(SAVE_KEY, JSON.stringify(saveState));
+      try {
+        const raw = JSON.stringify(saveState);
+        localStorage.setItem(SAVE_KEY, raw);
+        lastRaw = raw;
+      } catch (error) {
+        // Storage is full or switched off: the game carries on, it just cannot remember this.
+        console.warn("Could not save progress.", error);
+      }
+    },
+
+    /**
+     * The game is open in another tab or window and that one has saved since this one last did: take
+     * its progress. Without this the older page would write its own numbers over the newer ones at
+     * its next click. Every action below that changes something starts with this, so it never
+     * depends on the browser having told this page about the other one's save.
+     */
+    syncFromStorage(redraw = true) {
+      let raw;
+      try {
+        raw = localStorage.getItem(SAVE_KEY);
+      } catch (error) {
+        return;
+      }
+      if (raw === lastRaw) {
+        return;
+      }
+      const { screen } = this.state;
+      this.state = { ...loadState(), screen };
+      // A match in progress carries on; its result is added to the newer numbers when it ends.
+      if (redraw && screen !== "match") {
+        this.render();
+      }
     },
 
     setScreen(screen) {
+      this.syncFromStorage(false);
       this.state.screen = screen;
       if (screen !== "pack") {
         this.state.lastPackResult = null;
@@ -135,50 +189,39 @@
 
     getDifficultyTier(wins = this.state.wins) {
       if (wins >= 6) {
-        return {
-          id: "hard",
-          label: "Hard AI",
-          description: "The rival presses fast and shoots harder.",
-          next: "Collection chase",
-        };
+        return { id: "hard", label: "Hard", description: "Royal Athletic press fast, pass sharply and shoot harder." };
       }
-
       if (wins >= 3) {
-        return {
-          id: "medium",
-          label: "Medium AI",
-          description: "The rival reacts quicker after three wins.",
-          next: "Hard AI unlocks at 6 wins",
-        };
+        return { id: "medium", label: "Medium", description: "Harbour City react quicker and keep the ball better." };
       }
-
-      return {
-          id: "easy",
-          label: "Easy AI",
-          description: "A fair first opponent while you build the squad.",
-          next: wins < 1 ? "First win earns 125 coins" : "Medium AI unlocks at 3 wins",
-        };
-      },
+      return { id: "easy", label: "Easy", description: "A fair first opponent while you build the squad." };
+    },
 
     getMilestoneMessage(wins = this.state.wins) {
-      if (wins === 1) return "First win: 125 coins earned. Pick a pack from the shop.";
-      if (wins === 3) return "Three wins: Medium AI is now active.";
-      if (wins === 6) return "Six wins: Hard AI is now active.";
-      if (this.isCollectionComplete()) return "Collection complete: every legend is unlocked.";
+      // The squad screen adds what the coins can buy, and the pack screen says when the collection is complete.
+      if (wins === 1) return "First win!";
+      if (wins === 3) return "Three wins! Harbour City are your next rival, and they are better.";
+      if (wins === 6) return "Six wins! Royal Athletic are your next rival. They are the best side around.";
       return null;
     },
 
     getNextMilestone() {
-      if (this.state.wins < 1) return "Next: win 1 match to earn 125 coins.";
-      if (this.state.wins < 3) return `Next: ${3 - this.state.wins} more win(s) to reach Medium AI.`;
-      if (this.state.wins < 6) return `Next: ${6 - this.state.wins} more win(s) to reach Hard AI.`;
+      const more = (n) => `${n} more ${n === 1 ? "win" : "wins"}`;
+      if (this.state.wins < 1) return "Win a match to earn 125 coins.";
+      if (this.state.wins < 3) return `${more(3 - this.state.wins)} until you face Harbour City.`;
+      if (this.state.wins < 6) return `${more(6 - this.state.wins)} until you face Royal Athletic.`;
       if (!this.isCollectionComplete()) {
-        return `Next: buy packs until all ${window.GAME_DATA.legendCards.length} legends are unlocked.`;
+        return `Keep winning and opening packs until all ${window.GAME_DATA.legendCards.length} legends are yours.`;
       }
-      return "All milestones complete.";
+      const specials = window.GAME_DATA.specialCards.filter((card) => !this.isSpecialUnlocked(card.id)).length;
+      if (specials > 0) {
+        return `Every legend is yours. ${specials === 1 ? "One special card is" : `${specials} special cards are`} still to find.`;
+      }
+      return "You have done it all. Play on for fun.";
     },
 
     selectDraft(draftName) {
+      this.syncFromStorage(false);
       if (!window.GAME_DATA.drafts.some((draft) => draft.name === draftName)) {
         return;
       }
@@ -187,7 +230,20 @@
       this.render();
     },
 
+    startMatch(mode = "career") {
+      this.matchMode = mode === "friendly" ? "friendly" : "career";
+      this.setScreen("match");
+    },
+
+    toggleOffside() {
+      this.syncFromStorage(false);
+      this.state.offside = !this.state.offside;
+      this.save();
+      this.render();
+    },
+
     selectPlayer(playerId) {
+      this.syncFromStorage(false);
       if (!this.isUnlocked(playerId)) {
         return;
       }
@@ -196,30 +252,51 @@
       this.render();
     },
 
-    finishMatch(result) {
-      if (!result) {
+    /**
+     * Bank a finished match. Called at the final whistle, so closing the page on the result screen
+     * loses nothing. Counting the same result twice is not possible.
+     */
+    recordMatch(result) {
+      this.syncFromStorage(false);
+      if (!result || result.recorded) {
         return;
       }
+      result.recorded = true;
 
       if (result.won) {
         this.state.wins += 1;
         this.state.coins += 125;
         this.state.lastMilestone = this.getMilestoneMessage(this.state.wins);
-        this.state.screen = "lineup";
+      } else if (result.drawn) {
+        // Level after next-goal-wins ran out: no win, no loss, a few coins for the effort.
+        this.state.coins += 40;
+        this.state.lastMilestone = null;
       } else {
         this.state.losses += 1;
         this.state.coins += 10;
         this.state.lastMilestone = null;
-        this.state.screen = "lineup";
       }
 
-      this.pendingMatchResult = null;
       this.state.lastPackResult = null;
+      this.save();
+    },
+
+    /** Leave the result screen for the squad screen. */
+    finishMatch(result) {
+      this.syncFromStorage(false);
+      if (!result) {
+        return;
+      }
+
+      this.recordMatch(result);
+      this.pendingMatchResult = null;
+      this.state.screen = "lineup";
       this.save();
       this.render();
     },
 
     openPack() {
+      this.syncFromStorage(false);
       if (this.getPackCount() < 1) {
         this.state.lastPackResult = { type: "empty" };
         this.render();
@@ -285,6 +362,7 @@
         this.state.coins += 50;
         this.state.lastPackResult = {
           type: "complete",
+          packTypeId: packType.id,
         };
         this.playRewardSound("complete");
       }
@@ -293,14 +371,42 @@
       this.render();
     },
 
-    buyPack(packTypeId = "target-draft") {
+    /**
+     * How many new cards a pack of this type could still give, allowing for the packs already waiting
+     * to be opened. At zero the shop stops selling it, so nobody pays for a pack with nothing in it.
+     */
+    getPackStock(packTypeId) {
       const packType = window.GAME_DATA.getPackTypeById(packTypeId);
-      if (this.state.coins < packType.cost) {
+      const waiting = (kinds) =>
+        this.state.packQueue.filter((id) => kinds.includes(window.GAME_DATA.getPackTypeById(id).kind)).length;
+
+      if (packType.kind === "special") {
+        const locked = window.GAME_DATA.specialCards.filter((card) => !this.isSpecialUnlocked(card.id)).length;
+        return Math.max(0, locked - waiting(["special"]));
+      }
+
+      const lockedLegends = window.GAME_DATA.legendCards.filter((player) => !this.isUnlocked(player.id)).length;
+      const left = Math.max(0, lockedLegends - waiting(["draft", "fixed-draft"]));
+      if (packType.kind !== "fixed-draft") {
+        return left;
+      }
+
+      // A pack tied to one draft is only worth its price while that draft has cards left.
+      const lockedInDraft = window.GAME_DATA.getDraftByName(packType.draft)
+        .ids.map((id) => window.GAME_DATA.getPlayerById(id))
+        .filter((player) => player.rarity !== "Starter" && !this.isUnlocked(player.id)).length;
+      return Math.min(left, Math.max(0, lockedInDraft - waiting(["fixed-draft"])));
+    },
+
+    buyPack(packTypeId = "target-draft") {
+      this.syncFromStorage(false);
+      const packType = window.GAME_DATA.getPackTypeById(packTypeId);
+      if (this.state.coins < packType.cost || this.getPackStock(packType.id) < 1) {
         return;
       }
 
       this.state.coins -= packType.cost;
-      this.state.packQueue.push(packType.id);
+      this.state.packQueue = orderPacks([...this.state.packQueue, packType.id]);
       this.state.lastPackResult = null;
       this.state.lastMilestone = null;
       this.state.screen = "pack";
@@ -310,6 +416,8 @@
 
     playRewardSound(type) {
       try {
+        // The same switch as the match sound (M during a match).
+        if (localStorage.getItem("bench-to-ballon-dor-sound") === "off") return;
         const AudioContext = window.AudioContext || window.webkitAudioContext;
         if (!AudioContext) return;
 
@@ -339,7 +447,12 @@
       if (!confirmed) {
         return;
       }
-      localStorage.removeItem(SAVE_KEY);
+      try {
+        localStorage.removeItem(SAVE_KEY);
+        lastRaw = null;
+      } catch (error) {
+        // Nothing was stored, so there is nothing to remove.
+      }
       this.state = createInitialState();
       this.render();
     },
@@ -347,4 +460,18 @@
 
   window.BenchToBallonDor = app;
   app.render();
+
+  // Another tab or window of the game saving is announced by a "storage" event. A page that was asleep
+  // in the background can miss it, so look again whenever this one comes back into view.
+  window.addEventListener("storage", (event) => {
+    if (event.key === SAVE_KEY || event.key === null) app.syncFromStorage();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) app.syncFromStorage();
+  });
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) app.syncFromStorage();
+    });
+  }
 })();

@@ -477,8 +477,8 @@
       unlocked: false,
     },
     {
-      id: "william",
-      name: "William",
+      id: "william", // the id keeps its old spelling so saved games still find the card
+      name: "Willian",
       rarity: "Legendary",
       speed: 9,
       shot: 8,
@@ -1818,7 +1818,7 @@
     "sergio-ramos": "https://upload.wikimedia.org/wikipedia/commons/4/4b/Sergio_Ramos_Interview_2021_%28cropped%29.jpg",
     "rio-ferdinand": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4c/Web_Summit_2015_-_Dublin%2C_Ireland_-_22183056474_%28cropped%29.jpg/500px-Web_Summit_2015_-_Dublin%2C_Ireland_-_22183056474_%28cropped%29.jpg",
     "reece-james": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Reece_James_England_v_Ghana_23_June_2026-248_%28cropped%29.jpg/500px-Reece_James_England_v_Ghana_23_June_2026-248_%28cropped%29.jpg",
-    william: "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8e/William_de_Asevedo_Furtado_-_Rio_2016.jpg/500px-William_de_Asevedo_Furtado_-_Rio_2016.jpg",
+    william: "https://upload.wikimedia.org/wikipedia/commons/thumb/1/19/Willian_20042025_(2).jpg/500px-Willian_20042025_(2).jpg",
     "zinedine-zidane": "https://upload.wikimedia.org/wikipedia/commons/f/f3/Zinedine_Zidane_by_Tasnim_03.jpg",
     "federico-dimarco": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/78/Norway_Italy_-_June_2025_A_26_%28cropped%29.jpg/500px-Norway_Italy_-_June_2025_A_26_%28cropped%29.jpg",
     "paolo-maldini": "https://upload.wikimedia.org/wikipedia/commons/0/0a/Paolo_Maldini_AC_Milan_Technical_director_2018.jpg",
