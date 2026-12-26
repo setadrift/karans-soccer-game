@@ -223,6 +223,19 @@ export function holdInHands(sim, p, dt) {
   b.wx = b.wy = b.wz = 0;
 }
 
+/**
+ * A save can carry a keeper into his own net, where the ball in his hands is kept on the line (above).
+ * He gets back onto the pitch before doing anything else with it. True while he is on his way.
+ */
+export function comeOut(sim, p) {
+  if (sim.phase !== "play") return false;
+  const dir = sim.teams[p.team].dir;
+  const line = -dir * PITCH.halfL;
+  if ((p.x - line) * dir >= 0) return false;
+  steer(p, line + dir * 0.5, p.z, 0.5, 0.05);
+  return true;
+}
+
 // ---------------------------------------------------------------- giving it back out
 
 /** Throw, roll or kick it out. `h` is the person aiming, or null when the computer decides. */
@@ -348,13 +361,17 @@ export function keeperThink(sim, p, dt) {
   p.face = null;
 
   if (sim.held === p.id) {
-    p.wx = p.wz = 0;
-    p.pace = 0;
+    const out = !comeOut(sim, p);
+    if (out) {
+      p.wx = p.wz = 0;
+      p.pace = 0;
+    }
     p.face = team.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
     p.faceRate = 4;
     if (sim.phase !== "play" || p.human >= 0) return;
     p.think -= dt;
-    if (p.think <= 0) keeperPass(sim, p, null, false);
+    // He waits until he is back out, but not for ever: whatever keeps him in there, the ball goes.
+    if (p.think <= 0 && (out || sim.now - p.gotAt > 4)) keeperPass(sim, p, null, false);
     return;
   }
   if (sim.owner === p.id) {

@@ -747,11 +747,17 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
 
     // A career match is banked once, the moment it is decided: at the final whistle, or at the goal that
     // wins next-goal-wins. Closing the page during the celebration or on the result screen loses nothing.
-    let banked = false;
+    let banked = null;
     const bank = (result) => {
       if (banked || friendly) return;
-      banked = true;
+      banked = result;
       app.recordMatch(result);
+    };
+    // Quitting once the match is decided (during the celebration of the winning goal, say) leaves the
+    // same way the result screen does, so what the win brought is still announced on the squad screen.
+    const onQuit = () => {
+      if (banked) app.finishMatch(banked);
+      else app.setScreen("lineup");
     };
 
     const onEnd = (result) => {
@@ -879,7 +885,7 @@ import { HOME_KIT, RIVALS, buildHomeSquad } from "./match3d/sim/squads.mjs";
           onEnd,
           onError,
           onDecided: bank,
-          onQuit: () => app.setScreen("lineup"),
+          onQuit,
           onContinue: leaveResult,
         });
         audio = null; // the match owns it now, and closes it when it is taken down

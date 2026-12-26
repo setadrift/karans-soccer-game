@@ -17,8 +17,8 @@ const MAX_STEPS = 10; // per frame; beyond this the match slows down instead of 
 const learned = { ratio: 0, skip: 0 };
 
 // Stand-ins for a match shown behind the menus, which nobody plays, hears or needs a display for.
-const NO_HUD = { onEvent() {}, update() {}, setReplay() {}, setMuted() {}, destroy() {} };
-const NO_INPUT = { enabled: false, read: () => [], consumeEdges() {}, setLive() {}, destroy() {} };
+const NO_HUD = { onEvent() {}, update() {}, setReplay() {}, setMuted() {}, hidePause() {}, destroy() {} };
+const NO_INPUT = { enabled: false, read: () => [], consumeEdges() {}, setLive() {}, releaseKeys() {}, destroy() {} };
 
 // What a browser counts as the person doing something, which is when it lets sound start. A touch
 // counts when the finger lifts, not when it lands.
@@ -127,6 +127,8 @@ export class MatchGame {
       if (this.failed) return; // stopped for good, and silent
       const over = this.ended || this.sim.phase === "over";
       if (document.hidden) {
+        // A key let go of while nobody can see the page never says so.
+        this.input.releaseKeys();
         // Once the match is over there is nothing to pause, but the crowd must not play on from a tab
         // nobody is looking at.
         if (over) this.sound.setPaused(true);
@@ -172,6 +174,9 @@ export class MatchGame {
     this.input.enabled = false;
     this.input.setLive(false);
     this.sound.setPaused(true);
+    // If it broke while paused, the pause panel does not stay up behind the message.
+    this.stage.classList.remove("is-paused");
+    this.hud.hidePause();
     console.error("The match stopped because of an error.", error);
     if (this.onError) this.onError(error);
   }

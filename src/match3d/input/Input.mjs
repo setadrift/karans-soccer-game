@@ -81,7 +81,12 @@ export class Input {
         return;
       }
       // Paused or over: Enter and Space work the buttons on the page, and Tab moves between them.
-      if (!this.live) return;
+      if (!this.live) {
+        // A key held since before the pause is still the match's. Its repeats do not press whichever
+        // button on the page has the keyboard (a held Enter would resume the match there and then).
+        if (event.repeat && this.keys.has(event.code)) event.preventDefault();
+        return;
+      }
       if (event.code === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         // In play there is nothing on the page to tab to. The keyboard would go to the browser's own
         // toolbar and the game would stop answering.
@@ -127,7 +132,8 @@ export class Input {
 
   /**
    * Whether the match is taking input. While it is not (paused, or over) the keyboard belongs to the
-   * page, and nothing pressed in that time is waiting for the match when it carries on.
+   * page, and nothing pressed in that time is waiting for the match when it carries on. What was
+   * already held when it stopped is still held when it carries on.
    */
   setLive(live) {
     if (this.live === Boolean(live)) return;
@@ -137,9 +143,12 @@ export class Input {
       this.padSync = true;
       return;
     }
-    this.releaseKeys();
+    // Keys that are down stay down. Whoever is running when the pause starts is still running when it
+    // ends: a held key says nothing more once another key (the pause key) has been pressed, so letting
+    // go of it here would leave the player standing still until the key was pressed again. A key let
+    // go of during the pause still reports it, and a window that loses the keyboard lets go of them all.
     // A press from the same instant as the pause is dropped. Letting go of a shot still counts, so a
-    // shot being wound up is struck when play carries on.
+    // shot let go of during the pause is struck when play carries on.
     for (const edges of this.edges) for (const k of Object.keys(edges)) if (k !== "shootUp") edges[k] = false;
   }
 

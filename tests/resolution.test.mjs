@@ -70,7 +70,7 @@ test("a later slow spell is judged on its own, not against the first one", () =>
   assert.deepEqual(feed(governor, 16.7, 150 * 60), []);
   // Later it is slow again, as slow as at the very start. That is a new problem, not proof that
   // softening never helped: it goes a step softer and does not snap back to full sharpness.
-  assert.deepEqual(feed(governor, 33, 150), [1.024]);
+  assert.deepEqual(feed(governor, 33, 300), [1.024]);
   assert.equal(governor.settled, false);
   assert.equal(governor.helped, true);
 });
@@ -80,7 +80,7 @@ test("a spell softening cannot cure goes back to where that spell began", () => 
   assert.deepEqual(feed(governor, 33, 150), [1.6]);
   assert.deepEqual(feed(governor, 16.7, 150 * 6), []);
   // Now something else is slowing it down: two more steps change nothing.
-  assert.deepEqual(feed(governor, 33.3, 450), [1.28, 1.024, 1.6]);
+  assert.deepEqual(feed(governor, 33.3, 600), [1.28, 1.024, 1.6]);
   assert.equal(governor.settled, true);
   assert.equal(governor.helped, true, "softening did help once, so the softer picture is kept");
 });
@@ -91,6 +91,29 @@ test("slow and smooth windows by turns cannot walk it down to the floor", () => 
   for (let window = 0; window < 40; window += 1) changes.push(...feed(governor, window % 2 ? 16.7 : 33.3, 150));
   assert.deepEqual(changes, [1.6, 1.28, 2]);
   assert.equal(governor.helped, false);
+});
+
+test("one slow window among smooth ones is a blip: however often it happens, nothing changes", () => {
+  const governor = createResolutionGovernor(2);
+  const changes = feed(governor, 16.7, 600);
+  // Four and a half seconds of slow frames, then ten seconds of smooth ones, eight times over.
+  for (let spell = 0; spell < 8; spell += 1) changes.push(...feed(governor, 30, 150), ...feed(governor, 16.7, 600));
+  assert.deepEqual(changes, []);
+  assert.equal(governor.ratio, 2);
+  assert.equal(governor.settled, false);
+});
+
+test("a second slow window soon after the first is not a blip", () => {
+  const governor = createResolutionGovernor(2);
+  feed(governor, 16.7, 600);
+  assert.deepEqual(feed(governor, 30, 150), [], "the first one only raises the question");
+  assert.deepEqual(feed(governor, 16.7, 300), []);
+  assert.deepEqual(feed(governor, 30, 150), [1.6], "the second one answers it");
+});
+
+test("a machine that is slow from the very first frame is not kept waiting", () => {
+  const governor = createResolutionGovernor(2);
+  assert.deepEqual(feed(governor, 33, 150), [1.6]);
 });
 
 test("a pause does not count as slow frames", () => {

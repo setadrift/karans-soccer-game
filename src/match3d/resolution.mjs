@@ -12,7 +12,8 @@ export const MIN_RATIO = 0.75;
  * It lowers the ratio a step at a time while most frames are slow. A slow spell that two steps do
  * nothing for was never about the pixels (a 30 Hz screen, a busy processor): the picture goes back to
  * where that spell found it and the governor stops. A spell that passes is forgotten, so the next one
- * is judged on its own and not against it.
+ * is judged on its own and not against it. Once the machine has shown it can keep up, a single slow
+ * window is taken for something passing (another program, one busy moment) and changes nothing.
  */
 export function createResolutionGovernor(startRatio) {
   let ratio = startRatio;
@@ -21,6 +22,7 @@ export function createResolutionGovernor(startRatio) {
   let sum = 0;
   let spell = null; // the slow spell being dealt with: the ratio and frame time it began at, steps taken
   let calm = 0; // windows in a row without trouble
+  let keptUp = false; // whether any window has gone by without trouble
   let settled = false;
   let helped = true;
   return {
@@ -51,11 +53,18 @@ export function createResolutionGovernor(startRatio) {
       frames = slow = sum = 0;
       if (!struggling) {
         calm += 1;
+        keptUp = true;
         if (calm >= CALM) spell = null;
         return null;
       }
       calm = 0;
-      if (!spell) spell = { ratio, mean, steps: 0 };
+      if (!spell) {
+        spell = { ratio, mean, steps: 0 };
+        // The first slow window after smooth running only opens the spell. If it was a blip it is
+        // forgotten; a second one before then means trouble. A machine that has been slow from the
+        // very first window is not kept waiting.
+        if (keptUp) return null;
+      }
       if (spell.steps >= 2 && mean > spell.mean * 0.9) {
         settled = true;
         helped = spell.ratio < startRatio;

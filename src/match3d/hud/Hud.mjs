@@ -224,6 +224,11 @@ export class Hud {
     }
   }
 
+  /** Take the pause panel down without waiting for the next frame: there may not be one. */
+  hidePause() {
+    this.pause.hidden = true;
+  }
+
   update(dt, paused) {
     const sim = this.sim;
     this.frame += 1;

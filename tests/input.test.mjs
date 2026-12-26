@@ -39,7 +39,10 @@ function setup(players = 1) {
     input.consumeEdges();
     return pads;
   };
-  return { input, frame, down: (code, extra) => send("keydown", code, extra), up: (code, extra) => send("keyup", code, extra) };
+  return {
+    input, frame, down: (code, extra) => send("keydown", code, extra), up: (code, extra) => send("keyup", code, extra),
+    blur: () => handlers.blur({}),
+  };
 }
 
 test("a tap that starts and ends between two frames is still seen once", () => {
@@ -71,28 +74,69 @@ test("while paused the keys are left to the page, and in play Tab is kept off th
   assert.equal(down("Tab").swallowed, false, "Tab moves between the panel's buttons");
 });
 
-test("a key held when the pause starts is let go, and running carries on once play does", () => {
-  const { input, frame, down } = setup();
+test("keys held through a pause are still held when play carries on, with no key pressed again", () => {
+  const { input, frame, down } = setup(2);
   down("KeyD");
-  assert.equal(frame()[0].x, 1);
-  input.setLive(false);
+  down("ShiftLeft");
+  down("ArrowUp");
+  let pads = frame();
+  assert.deepEqual([pads[0].x, pads[0].sprint, pads[1].z], [1, true, -1]);
+  input.setLive(false); // Escape, P, the pause button or a controller's Start
   input.setLive(true);
-  assert.equal(frame()[0].x, 0, "nothing is held after a pause");
-  down("KeyD", { repeat: true }); // the key is still physically down and repeating
-  assert.equal(frame()[0].x, 1, "the held key runs again");
-  down("KeyJ", { repeat: true });
-  assert.equal(frame()[0].passDown, false, "a button has to be pressed afresh");
+  // No key goes down again here, because a keyboard would not send one: a held key stops repeating as
+  // soon as another key (the pause key) is pressed, and Shift never repeats at all.
+  pads = frame();
+  assert.deepEqual([pads[0].x, pads[0].sprint, pads[1].z], [1, true, -1], "both players are still running");
 });
 
-test("a shot being wound up when the pause starts is struck when play carries on", () => {
-  const { input, frame, down } = setup();
+test("a key let go of during a pause is not held when play carries on", () => {
+  const { input, frame, down, up } = setup();
+  down("KeyD");
+  down("ShiftLeft");
+  input.setLive(false);
+  up("KeyD");
+  input.setLive(true);
+  const [pad] = frame();
+  assert.deepEqual([pad.x, pad.sprint], [0, true]);
+});
+
+test("a shot wound up through a pause goes on winding up, and is struck if the key was let go of", () => {
+  const { input, frame, down, up } = setup();
   down("KeyK");
   assert.equal(frame()[0].shootDown, true);
   input.setLive(false);
   input.setLive(true);
-  const [pad] = frame();
-  assert.equal(pad.shoot, false);
-  assert.equal(pad.shootUp, true);
+  let [pad] = frame();
+  assert.deepEqual([pad.shoot, pad.shootDown, pad.shootUp], [true, false, false], "still held: not a new press, and not struck yet");
+
+  input.setLive(false);
+  up("KeyK");
+  input.setLive(true);
+  [pad] = frame();
+  assert.deepEqual([pad.shoot, pad.shootUp], [false, true], "let go of while paused: struck when play carries on");
+});
+
+test("the repeats of a key held since before a pause are kept off the page's buttons", () => {
+  const { input, down, up } = setup(2);
+  down("Enter"); // player 2 is winding up a shot
+  input.setLive(false); // player 1 pauses with a controller or the mouse
+  assert.equal(down("Enter", { repeat: true }).swallowed, true, "the held key does not press Resume");
+  up("Enter");
+  assert.equal(down("Enter").swallowed, false, "pressed afresh, it works the pause panel");
+  assert.equal(down("Enter", { repeat: true }).swallowed, false);
+});
+
+test("after the window has been away a held key runs again, but a button has to be pressed afresh", () => {
+  const { frame, down, blur } = setup();
+  down("KeyD");
+  down("KeyJ");
+  frame();
+  blur(); // the keyboard went elsewhere, and keys let go of there never say so
+  assert.equal(frame()[0].x, 0, "everything is let go");
+  down("KeyD", { repeat: true }); // still physically down, and repeating
+  assert.equal(frame()[0].x, 1, "the held key runs again");
+  down("KeyJ", { repeat: true });
+  assert.equal(frame()[0].passDown, false, "a held button is not a new press");
 });
 
 test("Command lets go of every key, since macOS never reports them being released", () => {

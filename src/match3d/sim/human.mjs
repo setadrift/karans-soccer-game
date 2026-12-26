@@ -2,7 +2,7 @@
 import { MOVE, PITCH } from "../config.mjs";
 import { clamp, clamp01, headingOf, lerp } from "../math.mjs";
 import { pickReceiver, startKick, startSlide, startTackle } from "./actions.mjs";
-import { keeperPass } from "./keeper.mjs";
+import { comeOut, keeperPass } from "./keeper.mjs";
 import { runSpeed, runTo, sprintSpeed, timeToReach } from "./movement.mjs";
 import { humanRestart } from "./restarts.mjs";
 import { contain } from "./teamAI.mjs";
@@ -284,8 +284,10 @@ export function controlHuman(sim, h, pad, dt) {
   const attacking = mine || inbound || first;
 
   if (sim.held === p.id) {
-    p.wx = p.wz = 0;
-    p.pace = 0;
+    if (!comeOut(sim, p)) {
+      p.wx = p.wz = 0;
+      p.pace = 0;
+    }
     if (h.live) {
       p.face = headingOf(h.dx, h.dz);
       p.faceRate = 7;

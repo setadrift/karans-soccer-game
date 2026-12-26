@@ -498,12 +498,13 @@ export function tickAction(sim, p, dt) {
   a.t += dt;
   if (a.type === "kick") {
     if (!a.done) {
-      const has = sim.owner === p.id || sim.held === p.id;
       const b = sim.ball;
       const near = Math.hypot(b.x - p.x, b.z - p.z);
       if (sim.owner === p.id) gatherForKick(sim, p, a, dt);
       if (a.t >= a.at) {
-        if ((has || (sim.owner < 0 && sim.held < 0)) && near < 1.55 && b.y < 1.35) {
+        // Out of a keeper's hands it cannot be missed, wherever the goal line is holding the ball.
+        const atFeet = (sim.owner === p.id || (sim.owner < 0 && sim.held < 0)) && near < 1.55 && b.y < 1.35;
+        if (sim.held === p.id || atFeet) {
           a.done = true;
           STRIKES[a.kind](sim, p, a);
         } else if (a.t > a.at + 0.28) p.act = null;

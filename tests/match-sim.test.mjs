@@ -192,6 +192,94 @@ test("a keeper standing on his line can throw the ball out without conceding", (
   }
 });
 
+/** Put a keeper `depth` metres behind his own line with the ball in his hands and nobody to throw to. */
+function keeperInHisNet(sim, team, depth) {
+  const keeper = team.keeper;
+  const line = -team.dir * PITCH.halfL;
+  // Everybody else is up the other end, too far away for a throw: it has to be kicked.
+  for (const p of sim.players) {
+    p.vx = p.vz = 0;
+    p.act = null;
+    p.queue = null;
+    if (p === keeper) continue;
+    p.x = p.px = team.dir * (20 + (p.slot % 5) * 4);
+    p.z = p.pz = (p.slot - 5) * 5 + (p.team ? 1.5 : 0);
+  }
+  keeper.x = keeper.px = line - team.dir * depth;
+  keeper.z = keeper.pz = 0.5;
+  sim.dropBall();
+  sim.resetBall(line + team.dir * 0.3, 0.5, 1);
+  sim.lastTouch = sim.teams[1 - team.id].players[9].id;
+  sim.lastTeam = 1 - team.id;
+  sim.keeperCatch(keeper);
+  return { keeper, line };
+}
+
+test("a keeper who ends up in his own net with the ball comes back out and kicks it clear", () => {
+  for (const depth of [1.6, 2, 2.4]) {
+    for (let seed = 21; seed <= 24; seed += 1) {
+      const sim = match({ seed, tier: "easy" });
+      intoPlay(sim, null, 240);
+      const team = sim.teams[seed % 2];
+      const { keeper, line } = keeperInHisNet(sim, team, depth);
+      const label = `depth ${depth} seed ${seed}`;
+      let swings = 0;
+      let last = null;
+      let steps = 0;
+      while (sim.held === keeper.id && steps < 120 * 12) {
+        sim.step(null);
+        steps += 1;
+        if (keeper.act && keeper.act !== last && keeper.act.type === "kick") swings += 1;
+        last = keeper.act;
+        assert.equal(sim.phase, "play", `${label}: ${sim.phase} while the keeper held the ball`);
+      }
+      assert.ok(steps < 120 * 4, `${label}: he held on to it for ${(steps / 120).toFixed(1)} seconds`);
+      assert.equal(swings, 1, `${label}: he swung at it ${swings} times`);
+      assert.ok((keeper.x - line) * team.dir >= 0, `${label}: he kicked it from ${((line - keeper.x) * team.dir).toFixed(2)} m behind his line`);
+      assert.deepEqual([sim.teams[0].score, sim.teams[1].score], [0, 0]);
+    }
+  }
+});
+
+test("a keeper who cannot get back out of his net still gets rid of the ball", () => {
+  for (let seed = 21; seed <= 23; seed += 1) {
+    const sim = match({ seed, tier: "easy" });
+    intoPlay(sim, null, 240);
+    const team = sim.teams[seed % 2];
+    const { keeper, line } = keeperInHisNet(sim, team, 2);
+    let steps = 0;
+    while (sim.held === keeper.id && steps < 120 * 12) {
+      sim.step(null);
+      steps += 1;
+      // Something holds him where he is.
+      keeper.x = keeper.px = line - team.dir * 2;
+      keeper.vx = keeper.vz = 0;
+    }
+    assert.ok(steps < 120 * 7, `seed ${seed}: he held on to it for ${(steps / 120).toFixed(1)} seconds`);
+    assert.deepEqual([sim.teams[0].score, sim.teams[1].score], [0, 0]);
+  }
+});
+
+test("a person in goal can kick the ball out of his hands from anywhere, his own net included", () => {
+  for (const depth of [1.8, 2.6]) {
+    for (let seed = 21; seed <= 23; seed += 1) {
+      const sim = match({ seed, humans: [{ team: 0 }], tier: "easy" });
+      intoPlay(sim, [NO_KEYS], 240);
+      const { keeper } = keeperInHisNet(sim, sim.teams[0], depth);
+      // Half a second after the save, Shoot is pressed once.
+      let since = -1;
+      for (let i = 0; i < 120 * 5 && sim.held === keeper.id; i += 1) {
+        const press = i === 60;
+        sim.step([{ ...NO_KEYS, shoot: press, shootDown: press }]);
+        if (since >= 0 || press) since += 1;
+      }
+      assert.ok(sim.held !== keeper.id, `depth ${depth} seed ${seed}: Shoot did nothing`);
+      assert.ok(since < 120, `depth ${depth} seed ${seed}: the kick came ${(since / 120).toFixed(1)} seconds after the press`);
+      assert.deepEqual([sim.teams[0].score, sim.teams[1].score], [0, 0]);
+    }
+  }
+});
+
 test("five red cards for one side ends the match: fewer than seven players cannot carry on", () => {
   for (const side of [0, 1]) {
     const sim = match({ seed: 3 + side, humans: [{ team: 0 }] });
