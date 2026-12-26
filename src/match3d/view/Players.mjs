@@ -7,6 +7,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { angleDelta, clamp, clamp01, damp, headingOf, lerp, smooth01 } from "../math.mjs";
+import { buildSkins, skinCell } from "./PlayerSkins.mjs";
 
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -19,10 +20,12 @@ const ANKLE = 0.085;
 const STAND = THIGH + SHIN + ANKLE;
 const WAIST = 0.06;
 const SHOULDER_Y = 0.47;
-const SHOULDER_HALF = 0.2;
-const NECK_Y = 0.565;
-const HEAD_Y = 0.135;
+const SHOULDER_HALF = 0.185;
+const NECK_Y = 0.53;
+const HEAD_Y = 0.158;
 const UPPER_ARM = 0.285;
+const FOREARM = 0.25;
+const HEAD_SCALE = 1.08; // a touch bigger than life, so faces read from the stands
 
 // Joint angles through one full stride, sixteen samples from the moment the right foot lands.
 const GAIT_DEG = {
@@ -186,47 +189,86 @@ export class Players {
     this.pose = sim.players.map(() => newPose());
     this.scale = sim.players.map((p) => clamp((p.info.look?.height || 1), 0.9, 1.1));
     this.hairSize = sim.players.map((p) => HAIR_SIZE[p.info.look?.hairStyle] ?? 1.07);
+    this.keeper = sim.players.map((p) => p.role === "G");
+    this.curly = sim.players.map((p) => CURLY.has(p.info.look?.hairStyle));
+    this.extras = sim.players.map(() => []); // [mesh, index, kind] for buns, mohawks, headbands, armbands
     this.build(sim);
   }
 
   build(sim) {
-    const material = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const plain = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const skins = buildSkins(sim);
+    this.textures = [skins.shirts, skins.faces];
+    this.materials = [plain, cellMaterial(skins.shirts), cellMaterial(skins.faces)];
     const n = this.count;
-    const make = (geometry, copies) => {
-      const mesh = new THREE.InstancedMesh(geometry, material, n * copies);
+    const make = (geometry, copies, material = plain, count = n * copies) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, count);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.instanceMatrix.array.fill(0);
       mesh.castShadow = true;
       mesh.frustumCulled = false;
       this.group.add(mesh);
       return mesh;
     };
     const G = bodyGeometry();
+    // Each player's shirt and face come from their own square of the shared textures.
+    const cells = new Float32Array(n * 2);
+    for (let i = 0; i < n; i += 1) cells.set(skinCell(i).slice(0, 2), i * 2);
+    G.torso.setAttribute("cell", new THREE.InstancedBufferAttribute(cells, 2));
+    G.head.setAttribute("cell", new THREE.InstancedBufferAttribute(cells, 2));
     this.parts = {
-      pelvis: make(G.pelvis, 1), torso: make(G.torso, 1), head: make(G.head, 1), hair: make(G.hair, 1),
-      armU: make(G.armU, 2), armL: make(G.armL, 2), thigh: make(G.thigh, 2), shorts: make(G.shorts, 2),
+      pelvis: make(G.pelvis, 1), torso: make(G.torso, 1, this.materials[1]), head: make(G.head, 1, this.materials[2]),
+      hair: make(G.hair, 1), curls: make(G.curls, 1),
+      armU: make(G.armU, 2), sleeve: make(G.sleeve, 2), armL: make(G.armL, 2), hand: make(G.hand, 2),
+      thigh: make(G.thigh, 2), shorts: make(G.shorts, 2),
       shin: make(G.shin, 2), foot: make(G.foot, 2),
     };
     const color = new THREE.Color();
     const paint = (mesh, index, hex) => mesh.setColorAt(index, color.set(hex));
+
+    // Extras only some players have: one small batch per kind.
+    const wearers = { bun: [], ridge: [], band: [], armband: [] };
+    sim.players.forEach((p, i) => {
+      const look = p.info.look;
+      if (look.hairStyle === "topknot") wearers.bun.push([i, look.hair]);
+      if (look.hairStyle === "mohawk") wearers.ridge.push([i, look.hair]);
+      if (look.hairStyle === "headband-curls" || look.headband) wearers.band.push([i, look.headband || "#f4f4f0"]);
+      if (p.info.captain) wearers.armband.push([i, "#ffd21f"]);
+    });
+    this.extraMeshes = [];
+    for (const [kind, list] of Object.entries(wearers)) {
+      if (!list.length) continue;
+      const mesh = make(G[kind], 1, plain, list.length);
+      list.forEach(([i, hex], k) => {
+        this.extras[i].push([mesh, k, kind]);
+        paint(mesh, k, hex);
+      });
+      mesh.instanceColor.needsUpdate = true;
+      this.extraMeshes.push(mesh);
+    }
+
     sim.players.forEach((p, i) => {
       const team = sim.teams[p.team];
-      const kit = p.role === "G" ? team.kit.keeper : team.kit;
+      const keeper = p.role === "G";
+      const kit = keeper ? team.kit.keeper : team.kit;
       const look = p.info.look;
       const boots = p.id % 4 === 1 ? "#f1f1ee" : p.id % 5 === 2 ? "#d8372c" : "#15171c";
       paint(this.parts.pelvis, i, kit.shorts);
-      paint(this.parts.torso, i, kit.shirt);
-      paint(this.parts.head, i, look.skin);
       paint(this.parts.hair, i, look.hair);
+      paint(this.parts.curls, i, look.hair);
       for (let s = 0; s < 2; s += 1) {
-        paint(this.parts.armU, i * 2 + s, kit.sleeve);
-        paint(this.parts.armL, i * 2 + s, look.skin);
+        // Keepers wear long sleeves and gloves.
+        paint(this.parts.armU, i * 2 + s, keeper ? kit.sleeve : look.skin);
+        paint(this.parts.sleeve, i * 2 + s, kit.sleeve);
+        paint(this.parts.armL, i * 2 + s, keeper ? kit.sleeve : look.skin);
+        paint(this.parts.hand, i * 2 + s, keeper ? "#f2f2ee" : look.skin);
         paint(this.parts.thigh, i * 2 + s, look.skin);
         paint(this.parts.shorts, i * 2 + s, kit.shorts);
         paint(this.parts.shin, i * 2 + s, kit.socks);
         paint(this.parts.foot, i * 2 + s, boots);
       }
     });
-    for (const mesh of Object.values(this.parts)) mesh.instanceColor.needsUpdate = true;
+    for (const mesh of Object.values(this.parts)) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 
   /** Pose everyone. `alpha` is how far we are between the engine's last two steps. */
@@ -273,6 +315,7 @@ export class Players {
       this.solve(i, P, x, y, z, heading, this.scale[i]);
     }
     for (const mesh of Object.values(this.parts)) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of this.extraMeshes) mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** Whatever the player is doing on top of running: kicking, sliding, diving, celebrating. */
@@ -360,16 +403,23 @@ export class Players {
       rest(A);
       A.ground = 0;
       A.height = 0.17;
-      A.pitch = -60 * DEG;
-      A[`hip${k}`] = 32 * DEG;
+      // Down on the hip of the trailing leg, leading leg stretched out, one hand to the grass behind.
+      A.pitch = -68 * DEG;
+      A.roll = -a.foot * 17 * DEG;
+      A[`hip${k}`] = 30 * DEG;
       A[`knee${k}`] = 4 * DEG;
       A[`ank${k}`] = -24 * DEG;
-      A[`hip${s}`] = 72 * DEG;
-      A[`knee${s}`] = 116 * DEG;
-      A.spine = 36 * DEG;
-      A.shR = A.shL = -52 * DEG;
-      A.outR = A.outL = 34 * DEG;
-      A.elbR = A.elbL = 18 * DEG;
+      A[`hip${s}`] = 66 * DEG;
+      A[`knee${s}`] = 112 * DEG;
+      A.spine = 28 * DEG;
+      A.bend = a.foot * 8 * DEG;
+      A[`sh${s}`] = -64 * DEG;
+      A[`out${s}`] = 30 * DEG;
+      A[`elb${s}`] = 10 * DEG;
+      A[`sh${k}`] = 18 * DEG;
+      A[`out${k}`] = 58 * DEG;
+      A[`elb${k}`] = 38 * DEG;
+      A.headPitch = 14 * DEG;
       mix(P, P, A, down);
       return;
     }
@@ -511,6 +561,7 @@ export class Players {
       const arr = mesh.instanceMatrix.array;
       for (let s = 0; s < copies; s += 1) arr.fill(0, (i * copies + s) * 16, (i * copies + s + 1) * 16);
     }
+    for (const [mesh, k] of this.extras[i]) mesh.instanceMatrix.array.fill(0, k * 16, (k + 1) * 16);
   }
 
   /** Turn a pose into where every body part is, and put it at (x, y, z) facing `heading`. */
@@ -553,11 +604,13 @@ export class Players {
     translate(L, 0, NECK_Y, 0);
     rotY(L, P.headYaw);
     rotX(L, P.headPitch);
+    for (let k = 0; k < 11; k += 1) L[k] *= HEAD_SCALE;
     put(parts.head, i, L);
     translate(L, 0, HEAD_Y, 0);
+    for (const [mesh, k, kind] of this.extras[i]) if (kind !== "armband") put(mesh, k, L);
     const hair = this.hairSize[i];
     for (let k = 0; k < 11; k += 1) L[k] *= hair;
-    put(parts.hair, i, L);
+    put(this.curly[i] ? parts.curls : parts.hair, i, L);
 
     for (let s = 0; s < 2; s += 1) {
       const sx = s === 0 ? -1 : 1;
@@ -566,9 +619,14 @@ export class Players {
       rotZ(L, sx * (s === 0 ? P.outR : P.outL));
       rotX(L, -(s === 0 ? P.shR : P.shL));
       put(parts.armU, i * 2 + s, L);
+      put(parts.sleeve, i * 2 + s, L);
+      if (s === 1) for (const [mesh, k, kind] of this.extras[i]) if (kind === "armband") put(mesh, k, L);
       translate(L, 0, -UPPER_ARM, 0);
       rotX(L, -(s === 0 ? P.elbR : P.elbL));
       put(parts.armL, i * 2 + s, L);
+      translate(L, 0, -FOREARM - 0.035, 0);
+      if (this.keeper[i]) for (let k = 0; k < 11; k += 1) L[k] *= 1.45;
+      put(parts.hand, i * 2 + s, L);
     }
 
     // Height of the hips: on the lowest foot, or carried through the air between running steps.
@@ -593,15 +651,35 @@ export class Players {
         arr[o + 14] += z;
       }
     }
+    for (const [mesh, k] of this.extras[i]) {
+      const arr = mesh.instanceMatrix.array;
+      arr[k * 16 + 12] += x;
+      arr[k * 16 + 13] += y;
+      arr[k * 16 + 14] += z;
+    }
   }
 
   dispose() {
-    for (const mesh of Object.values(this.parts)) mesh.geometry.dispose();
-    this.parts.pelvis.material.dispose();
+    for (const mesh of [...Object.values(this.parts), ...this.extraMeshes]) mesh.geometry.dispose();
+    for (const material of this.materials) material.dispose();
+    for (const texture of this.textures) texture.dispose();
   }
 }
 
-const COPIES = { pelvis: 1, torso: 1, head: 1, hair: 1, armU: 2, armL: 2, thigh: 2, shorts: 2, shin: 2, foot: 2 };
+const COPIES = { pelvis: 1, torso: 1, head: 1, hair: 1, curls: 1, armU: 2, sleeve: 2, armL: 2, hand: 2, thigh: 2, shorts: 2, shin: 2, foot: 2 };
+const CURLY = new Set(["curly", "tight-curls", "messy", "headband-curls"]);
+
+/** A lit material whose texture is a grid of squares, one per player, picked by the `cell` attribute. */
+function cellMaterial(texture) {
+  const material = new THREE.MeshLambertMaterial({ color: 0xffffff, map: texture });
+  const [, , su, sv] = skinCell(0);
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec2 cell;")
+      .replace("#include <uv_vertex>", `#include <uv_vertex>\n\tvMapUv = vMapUv * vec2(${su.toFixed(6)}, ${sv.toFixed(6)}) + cell;`);
+  };
+  return material;
+}
 
 const HAIR_SIZE = {
   buzz: 1.025, short: 1.06, flat: 1.07, "side-part": 1.08, classic: 1.08, messy: 1.12, curly: 1.17,
@@ -611,51 +689,123 @@ const HAIR_SIZE = {
 // ---------------------------------------------------------------- shapes
 
 /** A rounded limb hanging down from its joint at the origin, `r0` thick at the top and `r1` at the bottom. */
-function limb(r0, r1, length, { flat = 1, radial = 10 } = {}) {
+function limb(r0, r1, length, { flat = 1, radial = 10, top = r0, bottom = r1 } = {}) {
   const geometry = new THREE.CapsuleGeometry(1, length, 3, radial, 1);
   const pos = geometry.attributes.position;
   const half = length / 2;
   for (let i = 0; i < pos.count; i += 1) {
     let y = pos.getY(i);
     const r = lerp(r0, r1, clamp01((half - y) / length));
-    if (y > half) y = half + (y - half) * r0;
-    else if (y < -half) y = -half + (y + half) * r1;
+    if (y > half) y = half + (y - half) * top;
+    else if (y < -half) y = -half + (y + half) * bottom;
     pos.setXYZ(i, pos.getX(i) * r, y - half, pos.getZ(i) * r * flat);
   }
+  // Texture height runs evenly from the bottom of the shape to the top.
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < pos.count; i += 1) uv.setY(i, (pos.getY(i) + length + bottom) / (length + top + bottom));
   geometry.computeVertexNormals();
   return geometry;
 }
 
 function bodyGeometry() {
+  // Hips: kept shallower front to back than the legs of the shorts, so it never bulges out between them.
   const pelvis = new THREE.SphereGeometry(1, 12, 8);
-  pelvis.scale(0.165, 0.118, 0.122);
-  pelvis.translate(0, 0.02, 0);
+  pelvis.scale(0.172, 0.125, 0.1);
+  pelvis.translate(0, 0.015, 0);
 
-  const torso = limb(0.2, 0.158, 0.42, { flat: 0.6, radial: 12 });
-  torso.translate(0, 0.48, 0);
+  // Chest to waist, with a shallow slope up from the shoulders to the neck. PlayerSkins paints onto it.
+  const torso = limb(0.172, 0.14, 0.4, { flat: 0.62, radial: 14, top: 0.075, bottom: 0.1 });
+  torso.translate(0, 0.46, 0);
 
-  const skull = new THREE.SphereGeometry(0.105, 14, 10);
+  // Head: a skull that narrows to the chin, with ears and a nose. PlayerSkins paints the face onto it.
+  const skull = new THREE.SphereGeometry(0.105, 20, 14);
   skull.scale(0.94, 1.12, 1);
+  const hp = skull.attributes.position;
+  for (let i = 0; i < hp.count; i += 1) {
+    const y = hp.getY(i);
+    const low = clamp01(-y / 0.118);
+    const jaw = 1 - 0.24 * low * low;
+    const front = hp.getZ(i) > 0 ? 1 - 0.1 * (1 - low) : 1.05; // flatter face, fuller back of the head
+    hp.setX(i, hp.getX(i) * jaw);
+    hp.setZ(i, hp.getZ(i) * front * (1 - 0.1 * low));
+  }
+  skull.computeVertexNormals();
   skull.translate(0, HEAD_Y, 0.008);
-  const neck = new THREE.CylinderGeometry(0.047, 0.052, 0.11, 10);
+  const neck = new THREE.CylinderGeometry(0.053, 0.06, 0.11, 10);
   neck.translate(0, 0.02, 0);
-  const head = mergeGeometries([skull, neck]);
+  // Plain skin for the neck, ears and nose comes from set spots on the painted head.
+  const skin = (geometry, u, v) => {
+    const uv = geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i += 1) uv.setXY(i, u, v);
+    return geometry;
+  };
+  skin(neck, 0.75, 0.04);
+  const features = [neck];
+  for (const side of [-1, 1]) {
+    const ear = new THREE.SphereGeometry(1, 8, 6);
+    ear.scale(0.012, 0.027, 0.017);
+    ear.translate(side * 0.096, HEAD_Y - 0.004, 0.004);
+    features.push(skin(ear, 0.25, 0.64));
+  }
+  const nose = new THREE.SphereGeometry(1, 8, 6);
+  nose.scale(0.0125, 0.021, 0.016);
+  nose.rotateX(-0.3);
+  nose.translate(0, HEAD_Y - 0.014, 0.099);
+  features.push(skin(nose, 0.25, 0.64));
+  const head = mergeGeometries([skull, ...features]);
 
-  const hair = new THREE.SphereGeometry(0.108, 14, 8, 0, TAU, 0, Math.PI * 0.52);
-  hair.scale(0.94, 1.12, 1);
-  hair.rotateX(-0.42);
-  hair.translate(0, 0, 0.008);
+  const cap = () => {
+    const g = new THREE.SphereGeometry(0.108, 16, 9, 0, TAU, 0, Math.PI * 0.52);
+    g.scale(0.94, 1.12, 1);
+    g.rotateX(-0.42);
+    g.translate(0, 0, 0.008);
+    return g;
+  };
+  const hair = cap();
+  // Curls: the same cap, lumpy. Points that share a place must move together or the surface tears.
+  const curls = cap();
+  const cp = curls.attributes.position;
+  for (let i = 0; i < cp.count; i += 1) {
+    const x = cp.getX(i);
+    const y = cp.getY(i);
+    const z = cp.getZ(i);
+    const lump = 1 + 0.07 * Math.sin(x * 96) * Math.sin(y * 88 + 1.3) * Math.sin(z * 92 + 0.6) + 0.035 * Math.sin(x * 190 + z * 170);
+    cp.setXYZ(i, x * lump, y * lump, z * lump);
+  }
+  curls.computeVertexNormals();
 
-  const armU = limb(0.05, 0.04, UPPER_ARM);
-  const fore = limb(0.038, 0.03, 0.25);
+  const bun = new THREE.SphereGeometry(0.042, 10, 8);
+  bun.translate(0, 0.118, -0.052);
+  const ridge = new THREE.SphereGeometry(1, 10, 8);
+  ridge.scale(0.02, 0.045, 0.115);
+  ridge.translate(0, 0.108, -0.012);
+  const band = new THREE.TorusGeometry(0.104, 0.013, 6, 20);
+  band.rotateX(Math.PI / 2 - 0.28);
+  band.scale(0.95, 1, 1.02);
+  band.translate(0, 0.045, 0.004);
+  const armband = new THREE.CylinderGeometry(0.066, 0.064, 0.045, 12, 1, true);
+  armband.translate(0, -0.085, 0);
+
+  const armU = limb(0.052, 0.042, UPPER_ARM);
+  const armL = limb(0.04, 0.032, FOREARM);
+  // A short sleeve, open at the cuff, worn over the bare upper arm.
+  const sleeve = limb(0.062, 0.056, 0.125, { bottom: 0.008 });
   const hand = new THREE.SphereGeometry(0.04, 8, 6);
   hand.scale(0.75, 1.25, 1);
-  hand.translate(0, -0.295, 0);
-  const armL = mergeGeometries([fore, hand]);
 
-  const thigh = limb(0.08, 0.055, THIGH);
-  const shorts = limb(0.098, 0.09, 0.17);
-  const shin = limb(0.055, 0.038, SHIN);
+  const thigh = limb(0.092, 0.061, THIGH, { top: 0.03 }); // flat on top so it never pokes out of the shorts
+  // One leg of the shorts: a wide tube with a flat hem that the thigh comes out of.
+  const shorts = limb(0.107, 0.104, 0.235, { top: 0.095, bottom: 0.008 });
+  // A sock over a calf: thickest a third of the way down.
+  const shin = limb(0.055, 0.043, SHIN);
+  const sp = shin.attributes.position;
+  for (let i = 0; i < sp.count; i += 1) {
+    const t = clamp01(-sp.getY(i) / SHIN);
+    const calf = 1 + 0.22 * Math.exp(-(((t - 0.3) / 0.22) ** 2));
+    sp.setX(i, sp.getX(i) * calf);
+    sp.setZ(i, sp.getZ(i) * calf - (calf - 1) * 0.03);
+  }
+  shin.computeVertexNormals();
   // A boot: a rounded shape, flat underneath, longer in front of the ankle than behind it.
   const foot = new THREE.SphereGeometry(1, 10, 8);
   foot.scale(0.05, 0.05, 0.13);
@@ -663,7 +813,7 @@ function bodyGeometry() {
   for (let i = 0; i < sole.count; i += 1) if (sole.getY(i) < -0.028) sole.setY(i, -0.028);
   foot.computeVertexNormals();
   foot.translate(0, -0.052, 0.062);
-  return { pelvis, torso, head, hair, armU, armL, thigh, shorts, shin, foot };
+  return { pelvis, torso, head, hair, curls, bun, ridge, band, armband, armU, armL, sleeve, hand, thigh, shorts, shin, foot };
 }
 
 // ---------------------------------------------------------------- small matrix kit

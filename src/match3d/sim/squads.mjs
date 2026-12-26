@@ -86,6 +86,7 @@ function toSquadPlayer(card, slot, number, captain) {
     name: card.name,
     // Shirt and commentary name: last word, unless that is a suffix or tiny.
     shortName: words.length > 1 && words[words.length - 1].length > 2 ? words.slice(1).join(" ") : card.name,
+    shirtName: (words.length > 1 && words[words.length - 1].length > 2 ? words.slice(1).join(" ") : String(card.name || "")).toUpperCase(),
     role,
     slot,
     number,
@@ -169,6 +170,7 @@ export function buildRivalSquad() {
     const card = { id: `rival-${i}`, name, position: role, grade: 82, speed, shot, dribble, defense, portrait: { skin, hair, hairStyle, ...extra } };
     const player = toSquadPlayer(card, i, i === 3 ? 5 : NUMBERS[role], i === 2);
     player.shortName = name;
+    player.shirtName = name.split(" ").pop().toUpperCase();
     return player;
   });
 }

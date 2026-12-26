@@ -20,9 +20,20 @@ export class MatchGame {
     this.onEnd = onEnd;
     this.onQuit = onQuit;
     const rival = RIVALS[tier] || RIVALS.easy;
+    const home = buildHomeSquad(cards, captain);
+    const away = buildRivalSquad();
+    // Real heights where we know them, so a small player looks small next to a centre-back.
+    const careers = (typeof window !== "undefined" && window.PLAYER_CAREERS) || {};
+    for (const player of home) {
+      const metres = careers[player.cardId]?.height;
+      if (metres) player.look.height = Math.min(1.09, Math.max(0.92, metres / 1.81));
+    }
+    away.forEach((player, i) => {
+      player.look.height = [1.04, 0.98, 1.05, 1.03, 0.97, 1, 1.01, 0.96, 0.95, 1.02, 0.99][i] ?? 1;
+    });
     this.sim = new MatchSim({
-      home: { name: "Bench FC", short: "BEN", kit: HOME_KIT, squad: buildHomeSquad(cards, captain) },
-      away: { ...rival, squad: buildRivalSquad() },
+      home: { name: "Bench FC", short: "BEN", kit: HOME_KIT, squad: home },
+      away: { ...rival, squad: away },
       humans: [{ team: 0 }, { team: 1 }].slice(0, players),
       awayBrain: rivalBrain(wins),
       offside,
