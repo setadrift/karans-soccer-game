@@ -362,9 +362,17 @@ function pressBall(sim, team, p, dt) {
   // A human's team-mates hold the attacker up; they only dive in near their own goal.
   // High up the pitch most sides drop off and keep their shape; the best ones hunt the ball.
   const own = progress(team.dir, b.x);
-  const zone = lerp(1, brain.high, smoothstep(0.42, 0.72, own));
+  // Leave a side on the ball long enough without it going anywhere and even a cautious team steps up.
+  const zone = Math.max(lerp(1, brain.high, smoothstep(0.42, 0.72, own)), smoothstep(6, 12, sim.stall));
   const heat = clamp01(brain.press * zone * (helping ? 0.45 + danger * 0.75 : 0.72 + danger * 0.4));
-  contain(sim, p, c, heat - (1 - zone) * 0.8);
+  if (sim.idle > 3) {
+    // Someone standing over the ball, often with their back turned: step round to the side it is on
+    // instead of kicking through the back of them.
+    const ox = b.x - c.x;
+    const oz = b.z - c.z;
+    const on = Math.hypot(ox, oz) || 1;
+    steer(p, b.x + (ox / on) * 0.8, b.z + (oz / on) * 0.8, 1, 0.05);
+  } else contain(sim, p, c, heat - (1 - zone) * 0.8);
   const d = Math.hypot(b.x + b.vx * 0.1 - p.x, b.z + b.vz * 0.1 - p.z);
   if (d > 2.6) {
     p.tackleIn = Math.max(p.tackleIn, 0.12);

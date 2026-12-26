@@ -431,6 +431,8 @@ function tackleTick(sim, p, a) {
   let chance = 0.42 + (p.rate.defense - owner.rate.dribble) * 0.035 + exposed * 0.34 - Math.max(0, behind) * 0.24;
   if (human) chance += 0.34;
   else chance += (sim.teams[p.team].brain.tackle - 0.7) * 0.3;
+  // Stand still on the ball and it gets easier to take.
+  if (sim.idleId === owner.id) chance += Math.min(0.3, sim.idle * 0.06);
   if (sim.rng.chance(clamp(chance, 0.1, 0.95))) {
     owner.cool = 0.5;
     owner.stun = Math.max(owner.stun, 0.28);

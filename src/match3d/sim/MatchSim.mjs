@@ -90,6 +90,11 @@ export class MatchSim {
     this.shot = null;
     this.lastShot = null;
     this.aerial = 0; // headers in a row since someone last had it under control
+    this.stall = 0; // seconds one side has had the ball without taking it anywhere
+    this.stallTeam = -1;
+    this.stallGain = 0;
+    this.idle = 0; // seconds the player on the ball has stood still with it
+    this.idleId = -1;
     this.set = null;
     this.next = null;
     this.entering = false;
@@ -119,6 +124,7 @@ export class MatchSim {
     b.pz = b.z;
 
     this.advance(dt);
+    this.watchStall(dt);
     this.readBall(dt);
     for (let i = 0; i < this.humans.length; i += 1) controlHuman(this, this.humans[i], (pads && pads[i]) || NO_PAD, dt);
     if (this.phase === "setpiece") stepRestart(this, dt);
@@ -154,6 +160,34 @@ export class MatchSim {
     if (this.half < 3 && this.clock >= this.halfSeconds && phase === "play") {
       const late = this.clock >= this.halfSeconds + MATCH.maxStoppage;
       if (late || !this.dangerous()) this.endHalf();
+    }
+  }
+
+  /**
+   * Two clocks that stop anyone sitting on the ball for ever: `stall` is how long one side has kept
+   * it without gaining ground, `idle` how long the player on it has stood still. Defenders who would
+   * normally drop off use the first to step up and the second to go and take it.
+   */
+  watchStall(dt) {
+    if (this.phase !== "play" || this.held >= 0) {
+      this.stall = 0;
+      this.stallTeam = -1;
+      this.idle = 0;
+      this.idleId = -1;
+      return;
+    }
+    const team = this.control;
+    const gain = this.ball.x * this.teams[team].dir;
+    if (team !== this.stallTeam || gain > this.stallGain + 8) {
+      this.stallTeam = team;
+      this.stallGain = gain;
+      this.stall = 0;
+    } else if (this.owner >= 0) this.stall += dt;
+    const c = this.owner >= 0 ? this.players[this.owner] : null;
+    if (c && c.id === this.idleId && c.spd < 1.2) this.idle += dt;
+    else {
+      this.idle = 0;
+      this.idleId = c ? c.id : -1;
     }
   }
 
@@ -728,6 +762,7 @@ export class MatchSim {
     });
     return {
       won: this.teams[0].score > this.teams[1].score,
+      teams: [this.teams[0].name, this.teams[1].name],
       playerScore: this.teams[0].score,
       aiScore: this.teams[1].score,
       goals: this.goals.map((g) => ({ ...g, name: this.players[g.id].info.shortName })),
